@@ -23,7 +23,9 @@ def hybrid(
     """
     Hybrid search: BM25 (morpheme FTS5) + vector similarity, fused with RRF.
 
-    Falls back to BM25-only when embed_fn is None or vector search returns nothing.
+    Falls back to BM25-only when embed_fn is None or vector search returns nothing, and to
+    vector-only when the query yields no morphemes. Also used by RAG retrieval (generate(),
+    retrieve_context()), so the weights tuned here apply to document generation as well.
 
     Parameters
     ----------
@@ -47,9 +49,16 @@ def hybrid(
 
     fetch_k = top_k * 3
 
-    bm25_results = morpheme.search(
-        query, top_k=fetch_k, or_fallback=or_fallback, filters=filters
-    )
+    try:
+        bm25_results = morpheme.search(
+            query, top_k=fetch_k, or_fallback=or_fallback, filters=filters
+        )
+    except SearchError as e:
+        # 형태소가 하나도 안 나온 질의 등 — 벡터 검색이 있으면 그 결과만 쓴다.
+        # kiwipiepy 미설치(ImportError)는 그대로 올려 DocPilot.search()가 exact 검색으로 대체하게 한다.
+        if embed_fn is None or isinstance(e.__cause__, ImportError):
+            raise
+        bm25_results = []
 
     vec_results: list[SearchResult] = []
     if embed_fn is not None:

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from docpilot._env import getenv
 from docpilot.assembly import _resolve_builder, _validate_hwpx
 from docpilot.exceptions import DocPilotError, MappingError
 from docpilot.extras import suggest_extras
@@ -43,14 +45,88 @@ class GenerateResult:
         return str(self.path)
 
 
+# Claude API(1st-party) 단가 — (입력, 출력) USD / 1M 토큰, Anthropic 가격표 2026-11-03 기준.
+# 여기 없는 모델(OpenAI·Gemini·Grok 포함)은 다른 단가를 가정하지 않고 "단가표에 없음"으로 표시한다.
 _MODEL_PRICING: dict[str, tuple[float, float]] = {
+    "claude-fable-5-2":  (8.00, 40.00),
+    "claude-mythos-5-2": (8.00, 40.00),
+    "claude-fable-5-1":  (10.00, 50.00),
+    "claude-mythos-5-1": (10.00, 50.00),
+    "claude-fable-5":    (10.00, 50.00),
+    "claude-opus-5-5":   (4.00, 20.00),
+    "claude-opus-5":     (5.00, 25.00),
     "claude-opus-4-8":   (5.00, 25.00),
     "claude-opus-4-7":   (5.00, 25.00),
     "claude-opus-4-6":   (5.00, 25.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-sonnet-5":   (2.00, 10.00),
     "claude-sonnet-4-6": (3.00, 15.00),
-    "claude-haiku-4-5":  (1.00,  5.00),
+    "claude-haiku-5-5":  (0.10, 0.50),
+    "claude-haiku-4-5":  (1.00, 5.00),
+}
+# 요청 한 번의 입력 토큰이 기준을 넘으면 단가가 바뀌는 모델 — (기준 토큰, 입력 단가, 출력 단가)
+_LONG_PROMPT_PRICING: dict[str, tuple[int, float, float]] = {
+    "claude-haiku-5-5": (100_000, 0.50, 2.50),
 }
 _EST_OUTPUT_TOKENS_PER_SECTION = 500
+
+
+def _price_for(llm: str, model: str, input_tokens: int) -> tuple[float, float] | None:
+    """(입력, 출력) USD/1M 단가 — 로컬 Ollama는 (0, 0), 단가표에 없는 모델은 None."""
+    if llm.lower() == "ollama":
+        return 0.0, 0.0
+    prices = _MODEL_PRICING.get(model)
+    if prices is None:
+        return None
+    long_prompt = _LONG_PROMPT_PRICING.get(model)
+    if long_prompt is not None and input_tokens > long_prompt[0]:
+        return long_prompt[1], long_prompt[2]
+    return prices
+
+
+def _mapper_model_name(mapper) -> str:
+    return getattr(mapper, "_model", None) or getattr(mapper, "model", None) or type(mapper).__name__
+
+
+def _format_cost_report(
+    title: str,
+    llm: str,
+    model: str,
+    n_sections: int,
+    input_tokens: int,
+    input_note: str | None = None,
+    footer: str | None = None,
+) -> str:
+    """estimate_cost*()의 보고서 문자열. input_note가 있으면 입력 토큰을 추정치로 표시한다."""
+    est_output = n_sections * _EST_OUTPUT_TOKENS_PER_SECTION
+    if input_note:
+        input_line = f"입력 토큰 (추정): {input_tokens:,}  ({input_note})"
+    else:
+        input_line = f"입력 토큰:        {input_tokens:,}"
+    lines = [
+        f"=== docpilot 비용 추정{title} ===",
+        f"모델:             {model}",
+        f"섹션 수:          {n_sections}개",
+        input_line,
+        f"출력 토큰 (추정): {est_output:,}  (섹션당 {_EST_OUTPUT_TOKENS_PER_SECTION} 추정)",
+    ]
+    price = _price_for(llm, model, input_tokens)
+    if price is None:
+        lines.append(f"예상 비용:        계산 안 함 (단가표에 없는 모델: {model})")
+    elif price == (0.0, 0.0):
+        lines.append("예상 비용:        $0 — 로컬 Ollama 모델은 API 요금이 없습니다")
+    else:
+        in_price, out_price = price
+        input_cost = input_tokens / 1_000_000 * in_price
+        output_cost = est_output / 1_000_000 * out_price
+        lines += [
+            f"예상 비용:        ${input_cost + output_cost:.4f}",
+            f"  입력 ${in_price:.2f}/1M  →  ${input_cost:.4f}",
+            f"  출력 ${out_price:.2f}/1M  →  ${output_cost:.4f}",
+        ]
+    if footer:
+        lines += ["", footer]
+    return "\n".join(lines)
 
 
 def _m(model: str | None) -> dict:
@@ -134,6 +210,37 @@ def _check_content_size(content_str: str, max_input_tokens: int | None) -> None:
 _SUPPORTED_LLMS = ("claude", "openai", "gemini", "grok", "ollama")
 
 
+def _on_own_db(method):
+    """DocPilot 메서드를 그 인스턴스의 DB에서 실행한다 — 나중에 다른 DB로 DocPilot을 만들어도 영향 없음."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        from docpilot.db import client as db_client
+        with db_client.use(self._db):
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
+class _on_own_db_static:
+    """정적 메서드용 _on_own_db — 클래스로 부르면(DocPilot.list_templates()) 기본 DB,
+    인스턴스로 부르면(pilot.list_templates()) 그 인스턴스의 DB에서 실행한다."""
+
+    def __init__(self, fn) -> None:
+        self._fn = fn
+        functools.update_wrapper(self, fn)
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self._fn
+        fn = self._fn
+
+        @functools.wraps(fn)
+        def bound(*args, **kwargs):
+            from docpilot.db import client as db_client
+            with db_client.use(obj._db):
+                return fn(*args, **kwargs)
+        return bound
+
+
 class DocPilot:
     """
     Main entry point for docpilot.
@@ -147,6 +254,11 @@ class DocPilot:
     different ``embed_fn`` values against the same DB — or calling ``indexer``/``embedding``
     functions directly instead of through this class — can silently break vector search if
     the models don't match (see README "임베딩 제공자").
+
+    Each instance keeps its own DB connection (``database_url``), so instances pointing at
+    different DBs can be used side by side in one process. Module-level functions called
+    directly (``docpilot.db.indexer``, ``docpilot.search.*``) use the most recently
+    initialized DB instead.
     """
 
     def __init__(
@@ -175,7 +287,7 @@ class DocPilot:
             can otherwise produce inconsistent results run to run (observed with local
             Ollama models especially; see llm_benchmark_report.md).
         """
-        self._llm = llm or os.environ.get("DOCPILOT_LLM", "claude")
+        self._llm = llm or getenv("DOCPILOT_LLM", "claude")
         if self._llm.lower() not in _SUPPORTED_LLMS:
             raise MappingError(
                 f"Unknown LLM '{self._llm}'. Supported: {', '.join(_SUPPORTED_LLMS)}"
@@ -189,16 +301,18 @@ class DocPilot:
 
         # LLM 매퍼(와 API 키 검증)는 처음 필요해질 때 만든다 — index()/search()/
         # generate_template(use_llm=False)처럼 LLM을 쓰지 않는 작업은 API 키 없이도 동작해야 한다.
-        model = model or os.environ.get("DOCPILOT_MODEL")
+        model = model or getenv("DOCPILOT_MODEL")
         self._mapper_args = (self._llm, api_key, model, base_url, num_ctx, temperature)
         self._mapper_instance = None
         self._rag_mapper_instance = None
 
         from docpilot.db import client as db_client
         from docpilot.search.embedding import embedding_dim
-        db_client.init(database_url)
-        # 벡터 테이블을 embed_fn의 실제 차원으로 만든다 (기존 DB와 다르면 SearchError)
-        db_client.create_tables(embedding_dim=embedding_dim(embed_fn))
+        # 이 인스턴스 전용 연결 — 기본 DB로도 지정해 indexer·search 함수를 직접 부르는 기존 코드도 동작
+        self._db = db_client.init(database_url)
+        with db_client.use(self._db):
+            # 벡터 테이블을 embed_fn의 실제 차원으로 만든다 (기존 DB와 다르면 SearchError)
+            db_client.create_tables(embedding_dim=embedding_dim(embed_fn))
 
     @property
     def _mapper(self):
@@ -221,6 +335,7 @@ class DocPilot:
             )
         return self._rag_mapper_instance
 
+    @_on_own_db
     def index(self, data_folder: str | Path, collection: str | None = None) -> list[int]:
         """Ingest and index all supported files in a folder.
 
@@ -229,6 +344,7 @@ class DocPilot:
         from docpilot.db import indexer
         return indexer.index_folder(data_folder, embed_fn=self._embed_fn, collection=collection)
 
+    @_on_own_db
     def search(
         self,
         query: str,
@@ -330,6 +446,7 @@ class DocPilot:
 
         return results
 
+    @_on_own_db
     def generate(
         self,
         data_folder: str | Path,
@@ -340,6 +457,8 @@ class DocPilot:
         instructions_doc: str | Path | None = None,
         top_k: int = 10,
         collection: str | None = None,
+        bm25_weight: float = 1.0,
+        vec_weight: float = 1.0,
     ) -> GenerateResult:
         """
         Full pipeline: index → search → map → build.
@@ -353,6 +472,9 @@ class DocPilot:
         collection:         optional tag applied when indexing data_folder. When given, RAG
                             retrieval is scoped by this tag instead of the data_folder path,
                             so it keeps working even if files are later moved.
+        bm25_weight / vec_weight: RRF weights of the morpheme and vector lanes in RAG
+                            retrieval — the same weights as search(mode="hybrid") /
+                            docpilot.search.hybrid.hybrid(). Default 1.0 each.
         """
         template_path, _db_sections_meta = self._resolve_template(template)
         output_path = Path(output)
@@ -396,7 +518,10 @@ class DocPilot:
             filters = SearchFilter(collection=collection)
         else:
             filters = SearchFilter(source_pattern=f"{Path(data_folder).resolve()}{os.sep}*")
-        mapping_result = self._rag_mapper.map(sections, instructions=extra_instructions, top_k=top_k, filters=filters)
+        mapping_result = self._rag_mapper.map(
+            sections, instructions=extra_instructions, top_k=top_k, filters=filters,
+            bm25_weight=bm25_weight, vec_weight=vec_weight,
+        )
 
         builder = self._build_builder(output_path)
         out_path = builder.build(template_path, mapping_result.sections, output_path)
@@ -412,6 +537,7 @@ class DocPilot:
             elapsed_seconds=mapping_result.elapsed_seconds,
         )
 
+    @_on_own_db
     def generate_from_content(
         self,
         content: str | list[str | Path] | list[IngestedDocument],
@@ -468,6 +594,7 @@ class DocPilot:
             elapsed_seconds=mapping_result.elapsed_seconds,
         )
 
+    @_on_own_db
     def generate_template(
         self,
         samples: list[str | Path],
@@ -483,6 +610,7 @@ class DocPilot:
             llm_mapper=self._mapper if use_llm else None,
         )
 
+    @_on_own_db
     def save_template(
         self,
         name: str,
@@ -547,6 +675,7 @@ class DocPilot:
             embed_fn=self._embed_fn,
         )
 
+    @_on_own_db
     def estimate_cost(
         self,
         data_folder: str | Path,
@@ -565,27 +694,15 @@ class DocPilot:
             template, template_path, db_sections_meta, mapper=self._mapper,
         )
 
-        model: str = getattr(self._mapper, "_model", "claude-sonnet-4-6")
-        in_price, out_price = _MODEL_PRICING.get(model, (3.00, 15.00))
-        est_output = len(sections) * _EST_OUTPUT_TOKENS_PER_SECTION
+        model = _mapper_model_name(self._mapper)
 
         if quick:
-            input_tokens = _estimate_tokens_from_folder(Path(data_folder), len(sections))
-            input_cost = input_tokens / 1_000_000 * in_price
-            output_cost = est_output / 1_000_000 * out_price
-            lines = [
-                "=== docpilot 비용 추정 (빠른 추정) ===",
-                f"모델:             {model}",
-                f"섹션 수:          {len(sections)}개",
-                f"입력 토큰 (추정): {input_tokens:,}  (파일 크기 기반, ±30% 오차)",
-                f"출력 토큰 (추정): {est_output:,}  (섹션당 {_EST_OUTPUT_TOKENS_PER_SECTION} 추정)",
-                f"예상 비용:        ${input_cost + output_cost:.4f}",
-                f"  입력 ${in_price:.2f}/1M  →  ${input_cost:.4f}",
-                f"  출력 ${out_price:.2f}/1M  →  ${output_cost:.4f}",
-                "",
-                "정확한 추정: estimate_cost(quick=False) — 인덱싱 + 토큰 카운팅 API 사용",
-            ]
-            return "\n".join(lines)
+            return _format_cost_report(
+                " (빠른 추정)", self._llm, model, len(sections),
+                _estimate_tokens_from_folder(Path(data_folder), len(sections)),
+                input_note="파일 크기 기반, ±30% 오차",
+                footer="정확한 추정: estimate_cost(quick=False) — 인덱싱 + 토큰 카운팅 API 사용",
+            )
 
         from docpilot.db import indexer
         indexer.index_folder(data_folder, embed_fn=self._embed_fn, collection=collection)
@@ -601,21 +718,9 @@ class DocPilot:
             )
 
         input_tokens = self._mapper.count_tokens(content, sections)
-        input_cost = input_tokens / 1_000_000 * in_price
-        output_cost = est_output / 1_000_000 * out_price
+        return _format_cost_report("", self._llm, model, len(sections), input_tokens)
 
-        lines = [
-            "=== docpilot 비용 추정 ===",
-            f"모델:             {model}",
-            f"섹션 수:          {len(sections)}개",
-            f"입력 토큰:        {input_tokens:,}",
-            f"출력 토큰 (추정): {est_output:,}  (섹션당 {_EST_OUTPUT_TOKENS_PER_SECTION} 추정)",
-            f"예상 비용:        ${input_cost + output_cost:.4f}",
-            f"  입력 ${in_price:.2f}/1M  →  ${input_cost:.4f}",
-            f"  출력 ${out_price:.2f}/1M  →  ${output_cost:.4f}",
-        ]
-        return "\n".join(lines)
-
+    @_on_own_db
     def estimate_cost_from_content(
         self,
         content: str | list[str | Path] | list[IngestedDocument],
@@ -634,28 +739,16 @@ class DocPilot:
         )
         content_str = _resolve_content(content)
 
-        model: str = getattr(self._mapper, "_model", "claude-sonnet-4-6")
-        in_price, out_price = _MODEL_PRICING.get(model, (3.00, 15.00))
-        est_output = len(sections) * _EST_OUTPUT_TOKENS_PER_SECTION
+        model = _mapper_model_name(self._mapper)
 
         if quick:
             from docpilot.tokens import estimate_tokens_raw
-            input_tokens = estimate_tokens_raw(content_str)
-            input_cost = input_tokens / 1_000_000 * in_price
-            output_cost = est_output / 1_000_000 * out_price
-            lines = [
-                "=== docpilot 비용 추정 (빠른 추정, RAG 없음) ===",
-                f"모델:             {model}",
-                f"섹션 수:          {len(sections)}개",
-                f"입력 토큰 (추정): {input_tokens:,}  (바이트 기반, ±30% 오차)",
-                f"출력 토큰 (추정): {est_output:,}  (섹션당 {_EST_OUTPUT_TOKENS_PER_SECTION} 추정)",
-                f"예상 비용:        ${input_cost + output_cost:.4f}",
-                f"  입력 ${in_price:.2f}/1M  →  ${input_cost:.4f}",
-                f"  출력 ${out_price:.2f}/1M  →  ${output_cost:.4f}",
-                "",
-                "정확한 추정: estimate_cost_from_content(quick=False) — 토큰 카운팅 API 사용",
-            ]
-            return "\n".join(lines)
+            return _format_cost_report(
+                " (빠른 추정, RAG 없음)", self._llm, model, len(sections),
+                estimate_tokens_raw(content_str),
+                input_note="바이트 기반, ±30% 오차",
+                footer="정확한 추정: estimate_cost_from_content(quick=False) — 토큰 카운팅 API 사용",
+            )
 
         if not hasattr(self._mapper, "count_tokens"):
             n = len(sections)
@@ -667,21 +760,9 @@ class DocPilot:
             )
 
         input_tokens = self._mapper.count_tokens(content_str, sections)
-        input_cost = input_tokens / 1_000_000 * in_price
-        output_cost = est_output / 1_000_000 * out_price
+        return _format_cost_report(" (RAG 없음)", self._llm, model, len(sections), input_tokens)
 
-        lines = [
-            "=== docpilot 비용 추정 (RAG 없음) ===",
-            f"모델:             {model}",
-            f"섹션 수:          {len(sections)}개",
-            f"입력 토큰:        {input_tokens:,}",
-            f"출력 토큰 (추정): {est_output:,}  (섹션당 {_EST_OUTPUT_TOKENS_PER_SECTION} 추정)",
-            f"예상 비용:        ${input_cost + output_cost:.4f}",
-            f"  입력 ${in_price:.2f}/1M  →  ${input_cost:.4f}",
-            f"  출력 ${out_price:.2f}/1M  →  ${output_cost:.4f}",
-        ]
-        return "\n".join(lines)
-
+    @_on_own_db
     def benchmark(
         self,
         data_folder: str | Path,
@@ -703,13 +784,14 @@ class DocPilot:
 
         if mappers is None:
             mappers = {"claude": ClaudeMapper(api_key=self._api_key)}
-            oai_key = os.environ.get("OPENAI_API_KEY")
+            oai_key = getenv("OPENAI_API_KEY")
             if oai_key:
                 mappers["openai"] = OpenAIMapper(api_key=oai_key)
 
         results = benchmark.run(content, template_sections, mappers)
         return benchmark.report(results)
 
+    @_on_own_db
     def benchmark_from_content(
         self,
         content: str | list[str | Path] | list[IngestedDocument],
@@ -730,7 +812,7 @@ class DocPilot:
 
         if mappers is None:
             mappers = {"claude": ClaudeMapper(api_key=self._api_key)}
-            oai_key = os.environ.get("OPENAI_API_KEY")
+            oai_key = getenv("OPENAI_API_KEY")
             if oai_key:
                 mappers["openai"] = OpenAIMapper(api_key=oai_key)
 
@@ -741,7 +823,7 @@ class DocPilot:
         """Return (template_path, sections_meta). sections_meta is non-empty only for DB templates."""
         return _resolve_template_path(template, self._embed_fn)
 
-    @staticmethod
+    @_on_own_db_static
     def list_templates() -> dict[str, str]:
         """Return available template names and their descriptions (built-in + DB-saved)."""
         result = _get_builtin_metadata()
@@ -754,13 +836,13 @@ class DocPilot:
             pass
         return result
 
-    @staticmethod
+    @_on_own_db_static
     def delete_template(template_id: int) -> bool:
         """Delete a saved template by ID. Returns True if found and deleted."""
         from docpilot.db import template_store
         return template_store.delete(template_id)
 
-    @staticmethod
+    @_on_own_db_static
     def delete_template_by_path(path: str | Path) -> bool:
         """Delete a saved template by its section0.xml path. Returns True if found and deleted."""
         from docpilot.db import template_store

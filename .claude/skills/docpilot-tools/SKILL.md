@@ -4,7 +4,15 @@ description: docpilot 라이브러리를 이용한 문서 포맷 변환(hwp/hwpx
 ---
 
 이 스킬은 `docpilot` 파이썬 라이브러리를 감싼 CLI(`docpilot_cli.py`, 이 스킬과 같은 폴더에 있음)를 실행해서
-두 가지 작업을 수행한다. 직접 `import docpilot`을 시도하지 말고, 반드시 아래 CLI를 Bash로 실행할 것.
+문서 포맷 변환과 템플릿 기반 문서 생성을 한다. 직접 `import docpilot`을 시도하지 말고, 반드시 아래 CLI를 Bash로 실행할 것.
+
+| 서브커맨드 | 하는 일 | LLM API 키 |
+|---|---|---|
+| `convert` | hwp/hwpx/docx 포맷 변환 | 불필요 |
+| `describe` | 템플릿의 정확한 섹션 키·규칙·예시를 JSON으로 출력 | 불필요 |
+| `retrieve` | 데이터 폴더에서 템플릿 섹션과 관련된 청크만 검색해 출력 | 불필요 |
+| `fill` | 내가 작성한 섹션 내용(JSON)을 템플릿에 채워 문서 파일 생성 | 불필요 |
+| `generate` | 패키지가 LLM API를 직접 호출해 내용 작성부터 문서 생성까지 | **필요 (과금)** |
 
 ## 실행 환경 — 어떤 python을 쓸지 먼저 판단할 것
 
@@ -12,7 +20,7 @@ description: docpilot 라이브러리를 이용한 문서 포맷 변환(hwp/hwpx
 하므로 경로를 하드코딩하지 말고 아래 순서로 판단한다:
 
 1. **이 스킬이 docpilot 레포 자체 안에 있는 경우** (`docpilot/` 소스와 `.venv/`가 현재 프로젝트 루트에 있음):
-   프로젝트 루트의 `.venv/Scripts/python.exe`(Windows) 또는 `.venv/bin/python`(macOS/Linux)를 쓴다.
+   프로젝트 루트의 `.venv/Scripts/python.exe`를 쓴다 (smart-docgen은 Windows 전용).
 2. **그 외의 경우** (다른 프로젝트에 `pip install git+https://github.com/pjkwon/docpilot.git`로
    설치해서 이 스킬 폴더만 복사해온 경우): 그 프로젝트에서 활성화된/기본 `python`을 쓴다.
 3. 실행 전에 `<python> -c "import docpilot"`으로 import 가능 여부를 먼저 확인한다. 실패하면
@@ -23,17 +31,6 @@ description: docpilot 라이브러리를 이용한 문서 포맷 변환(hwp/hwpx
 ```
 <python> <skill_dir>/docpilot_cli.py <command> ...
 ```
-
-## API 키 — `generate`에만 필요
-
-`convert`는 LLM을 쓰지 않으므로 `ANTHROPIC_API_KEY`/`.env` 없이도 동작한다.
-
-`generate`는 `ANTHROPIC_API_KEY`가 필요하다 (실제 LLM API 호출 발생, 과금됨). 우선순위:
-1. CLI 실행 시점의 현재 작업 디렉터리(=사용자 프로젝트 루트)와 그 상위 폴더의 `.env` 파일 (`docpilot` import 시 자동 로드됨, `docpilot` 소스 위치와 무관 — CWD 기준)
-2. 셸에 이미 export된 OS 환경변수
-
-`generate` 실행 전, `.env`와 OS 환경변수 둘 다 없으면 **직접 `.env`를 만들거나 키를 추측하지 말고** 사용자에게
-어떻게 설정할지 물어볼 것. 확인은 존재 여부만 하고 키 값 자체를 출력하지 말 것.
 
 ## 1. 문서 포맷 변환 — `convert`
 
@@ -51,30 +48,77 @@ description: docpilot 라이브러리를 이용한 문서 포맷 변환(hwp/hwpx
 
 `--output` 생략 시 같은 폴더에 같은 이름으로, 기본 반대 포맷(`.hwp`/`.hwpx`→`.docx`, `.hwp`→`.hwpx`)으로 저장된다.
 
-## 2. 템플릿 기반 문서 생성 — `generate`
+## 2. 템플릿 기반 문서 생성 — 기본: describe → (retrieve) → 직접 작성 → fill
 
-데이터 폴더의 내용을 RAG로 검색해 템플릿의 `{{플레이스홀더}}`를 LLM으로 채운다.
+**문서 생성 요청은 기본적으로 이 흐름을 쓴다.** 내용은 내가(에이전트) 데이터를 읽고 직접 쓰고, CLI는 템플릿
+구조 확인·검색·파일 조립만 한다. API 키가 필요 없고 과금도 없다.
+
+`--template`은 `.hwpx`/`.docx`/`.pdf` 파일 경로 또는 내장 템플릿 이름(`report`/`gonmun`/`minutes`/`proposal`, 전부 HWPX).
+
+**1단계 — 템플릿 구조 확인**
 
 ```bash
-<python> <skill_dir>/docpilot_cli.py generate --data <데이터폴더> --template <템플릿경로또는이름> [--output <출력경로>] \
+<python> <skill_dir>/docpilot_cli.py describe <템플릿>
+```
+
+JSON이 출력된다. `sections[].name`이 fill에 넘길 **정확한 키**다 (예: `"작성일: YYYY년 MM월 DD일"`처럼 키 자체에
+형식 설명이 붙어 있을 수 있으니 그대로 복사할 것). `rule`·`description`은 섹션별 작성 규칙, `style_hint`는 분량
+가늠용 서식, `instructions`는 문서 전체 작성 지침이다. `is_list`가 true면 목록 섹션(`group_max`는 템플릿 슬롯 수,
+더 많거나 적어도 자동으로 행이 조정됨), `optional`이 true면 내용이 없을 때 `""`로 둬도 된다. `example`은 fill에
+넘길 JSON 모양이다.
+
+템플릿에 `{{플레이스홀더}}`가 하나도 없으면 describe가 실패한다 — 이 경우는 구조 추론에 LLM이 필요하므로
+사용자에게 알리고 `generate`(3번)를 쓸지 물어볼 것.
+
+**2단계 — 데이터 읽기**
+
+데이터 폴더가 작으면 파일을 직접 읽는다. 크거나 HWP/PDF 등 직접 읽기 어려운 형식이 섞여 있으면:
+
+```bash
+<python> <skill_dir>/docpilot_cli.py retrieve --data <데이터폴더> --template <템플릿> [--top-k 10] [--reindex]
+```
+
+폴더를 인덱싱하고 템플릿 섹션과 관련된 청크만 형태소+벡터 하이브리드 검색으로 골라 출력한다. 처음 실행하면
+임베딩 모델(약 560MB)을 내려받고, 폴더가 크면 인덱싱에 시간이 걸린다. `--top-k`는 짧은 문서(공문·회의록)는
+5 안팎, 긴 문서(보고서·제안서)는 15~20.
+
+**3단계 — 섹션 내용 작성 후 JSON 파일로 저장**
+
+describe의 규칙·지침을 지켜 각 섹션 내용을 쓰고, `{"섹션명": "내용", ...}` 형태로 UTF-8 JSON 파일에 저장한다
+(파일 쓰기 도구로 만들 것 — 셸 echo는 따옴표·인코딩 문제가 생기기 쉽다). 목록 섹션은 문자열 배열 또는 줄바꿈으로
+구분한 문자열. 데이터에 없는 사실을 지어내지 말 것.
+
+**4단계 — 문서 파일 생성**
+
+```bash
+<python> <skill_dir>/docpilot_cli.py fill --template <템플릿> --sections <섹션.json> [--output <출력경로>]
+```
+
+- `--output`의 확장자가 출력 형식을 결정 (`.hwpx`/`.docx`/`.pdf`). **생략 시** `~/Documents/docpilot_YYYYMMDD_HHMMSS.<ext>` (ext는 템플릿이 `.docx`/`.pdf`면 그것, 그 외(내장 템플릿 포함)는 `.hwpx`).
+- 키가 빠졌거나 템플릿에 없는 키가 있으면 문서를 만들지 않고 "누락된 필수 섹션 / 템플릿에 없는 키"를 알려준다 — JSON을 고쳐 다시 실행할 것.
+- `--sections -`로 주면 표준입력에서 JSON을 읽는다.
+
+## 3. 패키지가 LLM으로 직접 생성 — `generate`
+
+사용자가 **특정 LLM(제공자·모델)으로 생성하길 원하거나, 패키지의 RAG 생성 결과를 원한다고 명시했을 때만** 쓴다.
+실제 LLM API를 호출한다(과금됨, Ollama 제외).
+
+```bash
+<python> <skill_dir>/docpilot_cli.py generate --data <데이터폴더> --template <템플릿> [--output <출력경로>] \
+    [--llm claude|openai|gemini|grok|ollama] [--model <모델명>] \
     [--reindex] [--extra-instructions "지침"] [--instructions-doc <경로>] [--top-k 10]
 ```
 
-- `--template`: `.hwpx`/`.docx`/`.pdf` 파일 경로, 또는 내장 템플릿 이름(`report`/`gonmun`/`minutes`/`proposal`, 전부 HWPX)
-- `--output`: 확장자가 출력 형식을 결정 (`.hwpx`/`.docx`/`.pdf`). 템플릿이 `.docx`이고 `--output`이 `.hwpx`면 내부적으로 자동 변환 후 진행한다 (Windows + 한컴오피스 필요, 위 "미지원" 이슈가 있으면 여기서도 실패할 수 있음). **생략 시** `~/Documents/docpilot_YYYYMMDD_HHMMSS.<ext>`에 저장 (ext는 템플릿이 `.docx`/`.pdf`면 그것을 따르고, 그 외(내장 템플릿 포함)는 `.hwpx`).
+- `--llm` / `--model`: 사용자가 특정 제공자·모델을 요청했을 때만 지정한다. 생략하면 `DOCPILOT_LLM`/`DOCPILOT_MODEL` 또는 기본값(claude, 제공자 기본 모델)을 쓴다.
+- 제공자별로 키가 필요하다: `claude`→`ANTHROPIC_API_KEY`, `openai`→`OPENAI_API_KEY`, `gemini`→`GEMINI_API_KEY`, `grok`→`XAI_API_KEY`, `ollama`→키 불필요(로컬 서버). 값을 찾는 곳은 ① 셸에 설정된 OS 환경변수(우선), ② CLI 실행 시점의 현재 작업 디렉터리와 그 상위 폴더에서 처음 찾은 `.env`.
+- 키가 둘 다 없으면 **직접 `.env`를 만들거나 키를 추측하지 말고** 사용자에게 어떻게 설정할지 물어볼 것. 확인은 존재 여부만 하고 키 값 자체를 출력하지 말 것.
 - 템플릿에 `{{플레이스홀더}}`가 하나도 없으면 Reference Mode로 동작 — LLM이 문서 구조를 추론해서 임시 템플릿을 만든 뒤 생성한다.
+- 템플릿이 `.docx`이고 `--output`이 `.hwpx`면 내부적으로 자동 변환 후 진행한다 (Windows + 한컴오피스 필요, 위 "미지원" 이슈가 있으면 여기서도 실패할 수 있음).
 - 데이터 폴더는 매 호출 시 자동 인덱싱된다 (변경분만, `--reindex`로 강제 가능).
-- `--top-k`: RAG로 가져올 청크 수 (기본 10). 공문·회의록처럼 짧은 문서는 낮게(5 안팎), 보고서·제안서처럼 긴 문서는 높게(15~20) 설정.
-
-**⚠️ 인덱스가 프로젝트별로 분리되지 않는다.** `generate`는 기본적으로 `~/docpilot.db` 하나를 모든 프로젝트가
-공유하고, 검색도 방금 인덱싱한 `--data` 폴더로 제한되지 않는다 — RAG 검색이 이 DB에 지금까지 인덱싱된
-**모든** 문서를 대상으로 실행되므로, 다른 프로젝트에서 이 스킬로 인덱싱해둔 문서 내용이 이번 생성 결과에
-섞여 들어올 수 있다. 여러 프로젝트에서 이 스킬을 반복 사용한다면:
-- 프로젝트별로 `DOCPILOT_DATABASE_URL` 환경변수를 다르게 지정해 DB를 분리하거나,
-- 생성 결과에 낯선/무관한 내용이 섞여 있는지 사용자에게 확인을 권할 것.
 
 ## 주의사항
 
-- `convert`는 LLM을 쓰지 않고, `generate`만 API 비용이 발생한다. 사용자가 비용에 민감해 보이면 먼저 언급할 것.
-- 두 서브커맨드 모두 실패 시 exit code 1과 `[오류]`/`[실패]`/`[미지원]` 접두사가 붙은 메시지를 stdout에 출력한다. 그대로 사용자에게 전달하면 된다.
+- **DB는 프로젝트끼리 공유된다.** `retrieve`·`generate`는 기본적으로 `~/docpilot.db` 하나를 모든 프로젝트가 같이 쓴다. 검색 범위는 이번 `--data` 폴더의 문서로 제한되므로 다른 프로젝트 문서가 결과에 섞이지는 않지만, 인덱싱된 내용은 이 파일 하나에 계속 쌓인다. 프로젝트별로 분리하려면 `DOCPILOT_DATABASE_URL` 환경변수를 프로젝트마다 다르게 지정할 것.
+- `generate`만 API 비용이 발생한다. 사용자가 비용에 민감해 보이면 먼저 언급할 것.
+- 모든 서브커맨드는 실패 시 exit code 1과 `[오류]`/`[실패]`/`[미지원]` 접두사가 붙은 메시지를 stdout에 출력한다. 그대로 사용자에게 전달하면 된다.
 - 이 스킬은 `docpilot` 패키지에 종속적이다 — 실행할 환경에 `docpilot`이 import 가능해야 한다(이 레포 자체의 `.venv`이거나, `pip install git+https://github.com/pjkwon/docpilot.git`로 설치한 다른 환경).

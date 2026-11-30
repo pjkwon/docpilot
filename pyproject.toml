@@ -17,6 +17,9 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
+    # Windows 전용 — 아래 pyhwpx가 pywin32(Windows 전용)를 조건 없이 요구해 Linux/macOS에선 설치가 안 된다.
+    # 분류자는 PyPI 페이지 표시용일 뿐 pip이 설치를 막지는 않는다.
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",

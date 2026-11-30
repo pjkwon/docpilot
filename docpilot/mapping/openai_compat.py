@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 
+from docpilot._env import getenv
 from docpilot.exceptions import ContextExceededError, MappingError, is_context_overflow_error
 from docpilot.mapping.base import BaseLLMMapper, MappingResult, TemplateSection
 from docpilot.tokens import estimate_tokens_raw
@@ -150,7 +150,7 @@ def GrokMapper(
     max_tokens: int = 8096,
     temperature: float | None = None,
 ) -> OpenAICompatMapper:
-    key = api_key or os.environ.get("XAI_API_KEY")
+    key = api_key or getenv("XAI_API_KEY")
     if not key:
         raise MappingError(
             "Grok API key not provided",
@@ -176,7 +176,7 @@ def OllamaMapper(
     timeout: float = _OLLAMA_DEFAULT_TIMEOUT,
     temperature: float | None = None,
 ) -> OpenAICompatMapper:
-    url = base_url or os.environ.get("OLLAMA_BASE_URL", _OLLAMA_BASE_URL)
+    url = base_url or getenv("OLLAMA_BASE_URL", _OLLAMA_BASE_URL)
     return OpenAICompatMapper(
         model=model, base_url=url, api_key="ollama", max_tokens=max_tokens,
         num_ctx=num_ctx, timeout=timeout, temperature=temperature,

@@ -18,6 +18,8 @@
 
 ## 설치
 
+> **지원 환경: Windows 전용 (Python 3.10 이상).** 필수 의존성인 `pyhwpx`(한컴오피스 COM 연동)가 Windows 전용 패키지 `pywin32`를 요구하기 때문에, Linux·macOS에서는 `pip install smart-docgen`이 의존성 해석 단계에서 실패합니다. 한컴오피스(한글) 앱 자체는 HWP 변환을 쓸 때만 필요합니다.
+
 ### PyPI
 
 ```bash
@@ -120,7 +122,7 @@ smart-docgen은 5개 LLM 제공자를 지원합니다. `DocPilot(llm=...)` 또�
 
 ### API 키 설정
 
-프로젝트 루트에 `.env` 파일을 생성합니다 (`.env.example` 참고).
+프로젝트 루트에 `.env` 파일을 생성합니다 (`.env.example` 참고). `.env`는 `import docpilot` 시점이 아니라 설정값(API 키·`DOCPILOT_*`)을 처음 읽을 때 **현재 작업 폴더에서 위로 올라가며 처음 찾은 파일**을 한 번 읽습니다. 이미 설정된 OS 환경변수는 덮어쓰지 않습니다.
 
 ```bash
 # 사용하는 LLM의 키만 설정하면 됩니다
@@ -694,7 +696,7 @@ pilot.generate_template(samples=[...], output="./templates/my_report.docx", use_
 
 ### RagMapper 하이브리드 검색 전략
 
-`DocPilot.generate()` 내부의 `RagMapper`는 다음 순서로 검색합니다.
+`DocPilot.generate()` 내부의 `RagMapper`(와 `retrieve_context()`)는 다음 순서로 검색합니다.
 
 ```
 형태소 AND (FTS5·BM25)  ─┐
@@ -704,7 +706,12 @@ pilot.generate_template(samples=[...], output="./templates/my_report.docx", use_
 둘 다 결과 없으면 → 형태소 OR (최후 수단)
 ```
 
-형태소 exact match로 찾은 청크와 의미적으로 유사한 청크(유의어 포함)를 함께 포착해 순위를 병합합니다.
+형태소 exact match로 찾은 청크와 의미적으로 유사한 청크(유의어 포함)를 함께 포착해 순위를 병합합니다. 병합은 `pilot.search(mode="hybrid")`와 같은 `docpilot.search.hybrid.hybrid()`로 하므로, 검색으로 맞춘 RRF 가중치를 문서 생성에도 그대로 쓸 수 있습니다.
+
+```python
+pilot.generate(data_folder="./data", template="report", output="./out.hwpx",
+               bm25_weight=1.5, vec_weight=0.5)  # 형태소 쪽 비중을 높임 (기본값 각 1.0)
+```
 
 `multilingual-e5-base` 로컬 모델이 core dependency라 `pip install smart-docgen`만으로 자동 사용됩니다. `sentence-transformers`나 `sqlite-vec`를 별도로 제거한 환경이라면 형태소 AND → OR 폴백으로 동작합니다.
 
@@ -724,7 +731,7 @@ pilot.generate(data_folder="./data", template="report",   output="./out.hwpx", t
 pilot.generate(data_folder="./data", template="proposal", output="./out.hwpx", top_k=20)
 ```
 
-`top_k`는 라이브러리의 `pilot.generate()` 전용 파라미터입니다 — MCP 서버는 RAG 검색을 하지 않는 `fill_template` 흐름만 제공하므로 해당 파라미터가 없습니다.
+MCP 서버의 `retrieve_context` 도구도 같은 의미의 `top_k`를 받습니다 (검색해 돌려줄 청크 수).
 
 ### 개별 검색 API
 
@@ -1053,7 +1060,7 @@ pilot = DocPilot(llm="claude", embed_fn=my_embed_fn)
 
 | 방식 | URL 형식 | 비고 |
 |------|----------|------|
-| SQLite (기본) | `sqlite:////home/yourname/docpilot.db` | 서버 불필요, **절대 경로 권장** |
+| SQLite (기본) | `sqlite:///C:/Users/yourname/docpilot.db` | 서버 불필요, **절대 경로 권장** |
 | PostgreSQL | `postgresql://user:pw@host:5432/dbname` | `pip install "smart-docgen[postgres]"` 필요 |
 
 ```python
@@ -1062,6 +1069,18 @@ pilot = DocPilot(
     api_key="sk-...",
     database_url="postgresql://user:pw@localhost:5432/docpilot",
 )
+```
+
+`DocPilot` 인스턴스는 각자 자기 DB 연결을 가지므로, 서로 다른 DB를 쓰는 인스턴스를 한 프로세스에서 같이 써도 됩니다 — 예를 들어 차원이 다른 임베딩 모델 두 개를 DB 파일을 나눠 비교할 때. `docpilot.db.indexer`·`docpilot.search.*` 함수를 인스턴스 없이 직접 부르면 마지막으로 만든(초기화한) DB를 씁니다.
+
+```python
+from docpilot.search.embedding import bge_embed_fn  # pip install "smart-docgen[bge]"
+
+e5  = DocPilot(database_url="sqlite:///C:/work/e5.db")                         # 768차원
+bge = DocPilot(database_url="sqlite:///C:/work/bge.db", embed_fn=bge_embed_fn())  # 1024차원
+e5.index("./data"); bge.index("./data")
+e5.search("사업 계획", mode="vector")   # e5.db에서 검색
+bge.search("사업 계획", mode="vector")  # bge.db에서 검색
 ```
 
 ### 데이터 폴더 주의사항
@@ -1173,7 +1192,6 @@ pip install "smart-docgen[mcp] @ git+https://github.com/pjkwon/docpilot.git" //G
 
 `claude_desktop_config.json`에 아래 블록을 추가합니다.
 
-- **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - **Windows** (.exe로 설치한 경우 ): `%APPDATA%\Claude\claude_desktop_config.json`  
 - **Windows** (Microsoft Store/MSIX로 설치한 경우): `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json`
 
@@ -1184,7 +1202,7 @@ pip install "smart-docgen[mcp] @ git+https://github.com/pjkwon/docpilot.git" //G
       "command": "smart-docgen-mcp",
       "env": {
         "ANTHROPIC_API_KEY": "sk-ant-...",
-        "DOCPILOT_DATABASE_URL": "sqlite:////Users/yourname/docpilot.db",
+        "DOCPILOT_DATABASE_URL": "sqlite:///C:/Users/yourname/docpilot.db",
         "DOCPILOT_EMBED": "bge"
       }
     }
@@ -1194,30 +1212,23 @@ pip install "smart-docgen[mcp] @ git+https://github.com/pjkwon/docpilot.git" //G
 
 `DOCPILOT_EMBED` 미지정 시 `multilingual-e5-base`(기본값)가 사용됩니다. BGE-M3 등 다른 모델을 원할 때만 지정합니다.
 
-> **경로는 모두 절대 경로로 지정하세요.** Claude Desktop이 MCP 서버를 실행하는 작업 디렉터리는 사용자 프로젝트 폴더가 아닙니다. `DOCPILOT_DATABASE_URL` 미지정 시 기본값은 `~/docpilot.db`(홈 디렉터리)입니다. `generate` 도구의 `data_folder`, `output`, 커스텀 템플릿 경로도 절대 경로로 전달해야 합니다.
-
-### macOS 파일 접근 권한
-
-macOS는 앱별로 `~/Documents`, `~/Desktop`, `~/Downloads` 접근을 별도로 허가받아야 합니다. MCP 서버는 Claude Desktop의 자식 프로세스이므로 Claude Desktop에 권한이 없으면 해당 폴더의 파일을 읽거나 쓸 수 없습니다.
-
-**시스템 환경설정 → 개인 정보 보호 및 보안 → 파일 및 폴더** (또는 **전체 디스크 접근**)에서 Claude에 필요한 폴더 권한을 부여하세요.
-
-홈 디렉터리 바로 아래(`~/docpilot.db`, `~/data/` 등)는 별도 허가 없이 접근 가능합니다.
+> **경로는 모두 절대 경로로 지정하세요.** Claude Desktop이 MCP 서버를 실행하는 작업 디렉터리는 사용자 프로젝트 폴더가 아닙니다. `DOCPILOT_DATABASE_URL` 미지정 시 기본값은 `~/docpilot.db`(홈 디렉터리)입니다. `retrieve_context`의 `data_folder`, `fill_template`의 `output`, 커스텀 템플릿 경로도 절대 경로로 전달해야 합니다.
 
 설정 저장 후 Claude Desktop을 재시작하면 다음 도구가 활성화됩니다.
 
 | 도구 | 설명 |
 |------|------|
 | `describe_template` | 템플릿의 채움 구조 확인 — 정확한 섹션 키, 섹션별 규칙/설명, `fill_template`에 그대로 넘길 예시 dict 반환. LLM/RAG 호출 없이 즉시 반환 |
+| `retrieve_context` | (선택) 데이터 폴더를 인덱싱하고 템플릿 섹션과 관련된 청크만 형태소+벡터 하이브리드 검색으로 골라 반환. 데이터가 커서 에이전트가 직접 다 읽기 부담스러울 때 사용. LLM 호출·API 키 불필요 |
 | `fill_template` | 작성된 섹션 내용을 템플릿에 채워 문서 생성 (.hwpx/.docx/.pdf). LLM/RAG 호출 없이 순수 기계적으로 조립 (output 미지정 시 `~/Documents/docpilot_YYYYMMDD_HHMMSS.hwpx`) |
 | `generate_template` | 샘플 HWPX → 재사용 가능한 템플릿 생성 |
 | `convert_document` | 한컴오피스 COM 자동화로 문서 포맷 변환. hwp/hwpx→docx, hwp→hwpx 지원 (Windows + 한컴오피스 설치 환경 전용). docx→hwpx는 미지원 — 아래 [알려진 이슈](#알려진-이슈) 참고 |
 
-> **[변경됨] MCP 서버에는 RAG/인덱싱 도구(`index`, `search_documents`, `generate_document`, `analyze_coverage`, `estimate_cost` 등)가 없습니다.**
+> **[변경됨] MCP 서버에는 LLM으로 문서를 생성하는 도구(`generate_document`)와 범용 검색·인덱싱 도구(`index`, `search_documents`, `analyze_coverage`, `estimate_cost` 등)가 없습니다.**
 > 콘텐츠 작성(데이터 읽기·문장 구성)은 이 서버가 아니라 호출하는 에이전트(Claude)가 직접 수행하고,
 > MCP 서버는 `describe_template`으로 확인한 섹션 키에 맞춰 작성된 텍스트를 `fill_template`으로
-> 실제 문서 파일에 기계적으로 조립하는 역할만 합니다. 데이터 폴더 기반 RAG 자동 생성(`pilot.generate()`)과
-> 검색(`pilot.search()`)은 라이브러리를 직접 호출할 때만 사용할 수 있습니다.
+> 실제 문서 파일에 기계적으로 조립하는 역할만 합니다. 검색은 작성에 참고할 청크를 돌려주는 `retrieve_context`만 제공합니다.
+> 데이터 폴더 기반 RAG 자동 생성(`pilot.generate()`)과 범용 검색(`pilot.search()`)은 라이브러리를 직접 호출할 때만 사용할 수 있습니다.
 
 Claude 앱에서 자연어로 사용합니다.
 
@@ -1234,19 +1245,19 @@ Claude 앱에서 자연어로 사용합니다.
 report 템플릿에 어떤 섹션이 있는지 보여줘.
 
 # 데이터로 문서 생성 — Claude가 파일을 직접 읽고 섹션 내용을 작성한 뒤 fill_template 호출
-/Users/me/data 폴더 내용을 참고해서 report 템플릿으로 보고서 만들어줘.
-출력은 /Users/me/Documents/result.hwpx 로 저장해줘.
+C:\Users\me\data 폴더 내용을 참고해서 report 템플릿으로 보고서 만들어줘.
+출력은 C:\Users\me\Documents\result.hwpx 로 저장해줘.
 
 # 커스텀 템플릿 사용
-/Users/me/data 폴더 내용으로 /Users/me/templates/proposal.hwpx 템플릿 써서
-/Users/me/Documents/proposal_result.hwpx 로 저장해줘.
+C:\Users\me\data 폴더 내용으로 C:\Users\me\templates\proposal.hwpx 템플릿 써서
+C:\Users\me\Documents\proposal_result.hwpx 로 저장해줘.
 
 # 템플릿 자동 생성
-/Users/me/samples 폴더의 hwpx 파일들로 템플릿 만들어서
-/Users/me/templates/my_report.hwpx 로 저장해줘.
+C:\Users\me\samples 폴더의 hwpx 파일들로 템플릿 만들어서
+C:\Users\me\templates\my_report.hwpx 로 저장해줘.
 
 # HWP/HWPX → DOCX 변환
-/Users/me/Documents/보고서.hwpx 파일 docx로 변환해줘.
+C:\Users\me\Documents\보고서.hwpx 파일 docx로 변환해줘.
 ```
 
 > `describe_template`/`fill_template`은 LLM API를 호출하지 않습니다 — 데이터를 읽고 섹션 내용을
@@ -1284,6 +1295,8 @@ report 템플릿에 어떤 섹션이 있는지 보여줘.
 실제 문서 생성 전 예상 API 비용을 확인할 수 있습니다. LLM 완성 호출 없이 token-counting API만 사용하므로 추정 자체의 비용은 거의 없습니다.
 
 > **참고**: `llm="claude"` (기본값) 일 때는 Anthropic token-counting API로 정확한 입력 토큰 수를 계산합니다. `openai`·`gemini` 등 다른 제공자로 전환한 경우에는 섹션당 고정값(~3,000 토큰)을 사용한 대략 추정치만 반환됩니다.
+>
+> **단가표**: 금액은 내장 단가표(Anthropic 가격표 2026-11-03 기준, Claude 모델만)로 계산합니다. 단가표에 없는 모델(OpenAI·Gemini·Grok 포함)은 금액을 계산하지 않고 "계산 안 함 (단가표에 없는 모델: …)"으로 표시하며, `llm="ollama"`는 $0으로 표시합니다. Claude Haiku 5.5는 요청당 입력이 100K 토큰을 넘으면 높은 단가($0.50/$2.50)를 적용합니다.
 
 ```python
 report = pilot.estimate_cost(
@@ -1301,8 +1314,8 @@ print(report)
 섹션 수:          5개
 입력 토큰:        12,450
 출력 토큰 (추정): 2,500  (섹션당 500 추정)
-예상 비용:        $0.0498
-  입력 $3.00/1M  →  $0.0374
+예상 비용:        $0.0748
+  입력 $3.00/1M  →  $0.0373
   출력 $15.00/1M  →  $0.0375
 ```
 

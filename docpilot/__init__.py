@@ -6,19 +6,18 @@
   template_resolver — 템플릿 이름·경로 해석, 섹션 메타데이터 병합, Reference Mode
   placeholders      — {{placeholder}} 추출·변환
   extras            — 데이터 폴더에 필요한 extras 안내
+
+`.env`는 import 시점이 아니라 설정값(API 키·DOCPILOT_* 등)을 처음 읽을 때 현재 작업 폴더 기준으로
+읽는다 — docpilot._env 참고.
 """
 from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
 
-from dotenv import load_dotenv
-
 try:
     __version__ = version("smart-docgen")
 except PackageNotFoundError:
     __version__ = "0.0.0+unknown"
-
-load_dotenv()
 
 from docpilot.assembly import (
     RetrievedContext,

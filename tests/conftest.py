@@ -6,6 +6,12 @@ from pathlib import Path
 
 import pytest
 
+from docpilot._env import load_env
+
+# `.env`는 설정값을 처음 읽을 때 한 번만 로드된다. 그 첫 시점이 환경변수를 비운 patch.dict 안이면
+# 테스트 순서에 따라 결과가 달라지므로, 수집 단계에서 미리 한 번 읽어 둔다.
+load_env()
+
 # Minimal HWPX content.hml XML with one heading and one placeholder
 _HWPX_CONTENT = """<?xml version="1.0" encoding="UTF-8"?>
 <hml xmlns:hp="http://www.hancom.co.kr/hwpml/2012/paragraph"

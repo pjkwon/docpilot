@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 
+from docpilot._env import getenv
 from docpilot.exceptions import ContextExceededError, MappingError, is_context_overflow_error
 from docpilot.mapping.base import BaseLLMMapper, MappingResult, TemplateSection
 
@@ -23,7 +23,7 @@ class GeminiMapper(BaseLLMMapper):
         self._model = model
         self._max_tokens = max_tokens
         self._temperature = temperature
-        self._api_key = api_key or os.environ.get("GEMINI_API_KEY")
+        self._api_key = api_key or getenv("GEMINI_API_KEY")
         if not self._api_key:
             raise MappingError(
                 "Gemini API key not provided",

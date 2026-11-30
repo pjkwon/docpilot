@@ -72,6 +72,14 @@ _SAMPLES = [
 BATCH_SIZES = [1, 10, 50]
 
 
+@pytest.fixture(autouse=True)
+def _cold_model_cache(monkeypatch):
+    """cold start를 재려면 이 프로세스에서 이미 로드된 모델을 재사용하면 안 된다 —
+    테스트마다 임베딩 모델 캐시를 빈 것으로 바꿔 두고, 끝나면 원래 캐시로 되돌린다."""
+    from docpilot.search import embedding
+    monkeypatch.setattr(embedding, "_MODEL_CACHE", {})
+
+
 def _measure(
     name: str,
     factory: Callable,

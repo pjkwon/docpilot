@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -8,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from docpilot._env import getenv
 from docpilot.db import client
 from docpilot.db.schema import TemplateRecord
 from docpilot.exceptions import SearchError
@@ -261,7 +261,7 @@ def generate_sections_meta(
     except ImportError as e:
         raise ImportError("anthropic required: pip install anthropic") from e
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = getenv("ANTHROPIC_API_KEY")
     ai = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
     response = ai.messages.create(
         model=model,
@@ -302,7 +302,7 @@ def generate_description(
 {section_xml[:4000]}
 """
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = getenv("ANTHROPIC_API_KEY")
     ai = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
     response = ai.messages.create(
         model=model,

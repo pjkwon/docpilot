@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 from sqlalchemy import text
@@ -142,9 +143,9 @@ def openai_embed_fn(
     model: str = "text-embedding-3-small",
 ) -> EmbedFn:
     """Factory that returns an OpenAI embedding function (single str or list[str])."""
-    import os
+    from docpilot._env import getenv
 
-    key = api_key or os.environ.get("OPENAI_API_KEY")
+    key = api_key or getenv("OPENAI_API_KEY")
     if not key:
         raise SearchError(
             "OpenAI API key not provided",
@@ -173,9 +174,9 @@ def voyage_embed_fn(
     model: str = "voyage-3",
 ) -> EmbedFn:
     """Factory that returns a Voyage AI embedding function (single str or list[str])."""
-    import os
+    from docpilot._env import getenv
 
-    key = api_key or os.environ.get("VOYAGE_API_KEY")
+    key = api_key or getenv("VOYAGE_API_KEY")
     if not key:
         raise SearchError(
             "Voyage API key not provided",
@@ -198,6 +199,28 @@ def voyage_embed_fn(
     return _embed
 
 
+# 로컬 임베딩 모델은 (종류, 모델, 장치, 옵션)별로 프로세스 안에서 한 번만 메모리에 올려 공유한다 —
+# DocPilot()을 만들 때마다(docpilot-ui는 요청마다) 같은 모델을 다시 로드하지 않도록.
+_MODEL_CACHE: dict[tuple, object] = {}
+_MODEL_CACHE_LOCK = threading.Lock()
+
+
+def _cached_model(key: tuple, load: Callable[[], object]) -> object:
+    with _MODEL_CACHE_LOCK:  # 로드 중엔 잠가서 같은 모델을 두 스레드가 동시에 올리지 않게 함
+        model = _MODEL_CACHE.get(key)
+        if model is None:
+            model = load()
+            _MODEL_CACHE[key] = model
+    return model
+
+
+def _load_sentence_transformer(model: str, device: str):
+    def _load():
+        from sentence_transformers import SentenceTransformer
+        return SentenceTransformer(model, device=device)
+    return _cached_model(("sentence-transformers", model, device), _load)
+
+
 def bge_embed_fn(
     model: str = "BAAI/bge-m3",
     device: str = "cpu",
@@ -205,7 +228,8 @@ def bge_embed_fn(
 ) -> EmbedFn:
     """
     Factory that returns a local BGE embedding function via FlagEmbedding.
-    Model is downloaded from HuggingFace on first use and cached locally.
+    Model is downloaded from HuggingFace on first use and cached locally, and loaded into
+    memory once per process for the same (model, device, use_fp16).
     Accepts a single str or list[str] for batch encoding.
     """
     try:
@@ -213,7 +237,10 @@ def bge_embed_fn(
     except ImportError as e:
         raise SearchError("FlagEmbedding required: pip install FlagEmbedding") from e
 
-    _model = BGEM3FlagModel(model, use_fp16=use_fp16, device=device)
+    _model = _cached_model(
+        ("bge", model, device, use_fp16),
+        lambda: BGEM3FlagModel(model, use_fp16=use_fp16, device=device),
+    )
 
     def _embed(text):
         batch = isinstance(text, list)
@@ -235,7 +262,8 @@ def default_embed_fn() -> "EmbedFn | None":
 
     Uses ``intfloat/multilingual-e5-base`` — a retrieval-optimised multilingual model
     with solid Korean support. Downloaded from HuggingFace on first embed call and
-    cached locally (~560 MB). Subsequent calls reuse the cached model.
+    cached locally (~560 MB). The loaded model is shared by every embed function in the
+    process (including sentence_embed_fn() with the same model and device).
 
     Returns ``None`` when sentence-transformers is not installed — callers should
     treat ``None`` as "no vector search available" and fall back to BM25. sentence-
@@ -251,7 +279,7 @@ def default_embed_fn() -> "EmbedFn | None":
 
     def _embed(text):
         if not _state:
-            _state.append(SentenceTransformer(_DEFAULT_MODEL, device="cpu"))
+            _state.append(_load_sentence_transformer(_DEFAULT_MODEL, "cpu"))
         model = _state[0]
         batch = isinstance(text, list)
         result = model.encode(text)
@@ -270,15 +298,16 @@ def sentence_embed_fn(
 ) -> EmbedFn:
     """
     Factory that returns a local sentence-transformers embedding function.
-    Model is downloaded from HuggingFace on first use and cached locally.
+    Model is downloaded from HuggingFace on first use and cached locally, and loaded into
+    memory once per process for the same (model, device).
     Accepts a single str or list[str] for batch encoding.
     """
     try:
-        from sentence_transformers import SentenceTransformer
+        import sentence_transformers  # noqa: F401
     except ImportError as e:
         raise SearchError("sentence-transformers required: pip install sentence-transformers") from e
 
-    _model = SentenceTransformer(model, device=device)
+    _model = _load_sentence_transformer(model, device)
 
     def _embed(text):
         batch = isinstance(text, list)

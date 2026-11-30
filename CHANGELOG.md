@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+### Added
+- `generate()`·`retrieve_context()`에 `bm25_weight`/`vec_weight` 파라미터 — RAG 검색의 RRF 가중치 (기본 각 1.0, 기존 동작과 같음)
+- Claude Code 스킬 CLI에 LLM 없이 문서를 만드는 `describe`/`retrieve`/`fill` 서브커맨드 — MCP 서버의 `describe_template`/`retrieve_context`/`fill_template`와 같은 흐름으로, 호출한 에이전트가 내용을 직접 쓰고 CLI는 조립만 함(API 키 불필요). SKILL.md는 이 흐름을 기본으로 안내하고 `generate`는 사용자가 원할 때만 쓰도록 변경
+
+### Changed
+- RAG 검색(`generate()`·`retrieve_context()`)이 `search(mode="hybrid")`와 같은 `hybrid()`를 쓰도록 통일 — 예전엔 `mapping/rag.py`에 별도 RRF 구현(가중치 고정, 후보 수 top_k)이 있어 검색으로 맞춘 가중치가 생성에 반영되지 않았음. 후보를 레인별 top_k×3개까지 가져와 병합하므로 `generate()`의 검색 결과가 이전과 조금 다를 수 있음. 형태소 AND가 비고 벡터도 비면 형태소 OR로 넓히는 폴백은 유지
+- `hybrid()`가 형태소가 하나도 안 나오는 질의에 오류를 내던 것을, `embed_fn`이 있으면 벡터 결과만 반환하도록 변경 (kiwipiepy 미설치는 기존처럼 오류)
+- 로컬 임베딩 모델(`default_embed_fn`/`sentence_embed_fn`/`bge_embed_fn`)을 (모델, 장치, 옵션)별로 프로세스당 한 번만 메모리에 올려 공유 — 예전엔 `DocPilot()`을 만들 때마다 같은 모델을 다시 로드했음(docpilot-ui는 요청마다)
+- `DocPilot` 인스턴스마다 자기 DB 연결을 갖도록 변경 — 예전엔 DB 연결이 모듈 전역 하나라서, 다른 `database_url`로 `DocPilot()`을 새로 만들면 기존 인스턴스의 인덱싱·검색·템플릿 작업이 오류 없이 새 DB로 향했음. 이제 차원이 다른 임베딩 모델을 DB를 나눠 한 프로세스에서 비교하는 식의 사용이 가능. `docpilot.db.indexer`·`docpilot.search.*`를 직접 부르면 예전처럼 마지막으로 초기화한 DB를 쓰고, `DocPilot.list_templates()`처럼 클래스로 부르는 정적 메서드도 그대로 동작(인스턴스로 부르면 그 인스턴스의 DB). `retrieve_context()`는 템플릿 조회까지 지정한 DB에서 실행
+- `.env` 로딩 시점·위치 변경 — `import docpilot`이 패키지 설치 위치에서 위로 올라가며 `.env`를 찾던 것을, 설정값(API 키·`DOCPILOT_*`)을 처음 읽을 때 현재 작업 폴더 기준으로 한 번 읽도록 변경. 예전엔 editable 설치에서 다른 프로젝트가 docpilot 레포의 `.env`를 받아 쓰고, 전역 설치에서는 사용자 프로젝트의 `.env`를 찾지 못했음
+- Claude Code 스킬 CLI(`docpilot_cli.py generate`)가 Claude·`ANTHROPIC_API_KEY`로 고정돼 있던 것을 `--llm`/`--model` 옵션과 `DOCPILOT_LLM`/`DOCPILOT_MODEL`로 제공자·모델을 고르도록 변경
+- 비용 추정(`estimate_cost()`/`estimate_cost_from_content()`) 단가표를 Anthropic 가격표 2026-11-03 기준으로 갱신 — Claude 5 계열(Fable 5/5.1/5.2, Mythos 5.1/5.2, Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5) 추가, Haiku 5.5는 요청당 입력 100K 토큰 초과 시 높은 단가 적용
+- 단가표에 없는 모델(OpenAI·Gemini·Grok 포함)을 Sonnet 4.6 단가($3/$15)로 가정해 금액을 표시하던 것을, 금액을 계산하지 않고 "단가표에 없는 모델"로 표시하도록 변경. `llm="ollama"`는 $0으로 표시. 매퍼에서 모델명을 읽지 못하면 `claude-sonnet-4-6`으로 가정하던 것도 제거
+- 지원 환경을 Windows 전용으로 명시 — 필수 의존성 `pyhwpx`가 `pywin32`(Windows 전용)를 요구해 Linux·macOS에서는 설치되지 않음. README 설치 절에 안내 추가, macOS 전용 안내(Claude Desktop 설정 경로·파일 접근 권한)와 macOS/Linux 경로 예시 제거, `pyproject.toml`에 `Operating System :: Microsoft :: Windows` 분류자 추가
+
+### Fixed
+- README 비용 추정 출력 예시의 합계 오류 ($0.0498 → 실제 출력값 $0.0748)
+- README MCP 도구 표에 `retrieve_context`가 빠져 있던 문제, MCP 설정 안내가 없는 `generate` 도구를 언급하던 문제
+- 스킬 문서(SKILL.md)가 "RAG 검색이 `--data` 폴더로 제한되지 않는다"고 안내하던 문제 — v0.2.1부터 `--data` 폴더로 제한됨
+
 ## [0.2.6] - 2026-11-13
 
 ### Fixed
@@ -105,6 +125,13 @@
 - RAG 없이 생성하는 `generate_from_content` 지원
 - MCP 서버(`docpilot-mcp`) 제공 — Claude Desktop 등에서 문서 변환·템플릿 조립 도구로 사용 가능
 
-[Unreleased]: https://github.com/pjkwon/docpilot/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/pjkwon/docpilot/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/pjkwon/docpilot/compare/v0.2.5...v0.2.6
+[0.2.5]: https://github.com/pjkwon/docpilot/compare/v0.2.4...v0.2.5
+[0.2.4]: https://github.com/pjkwon/docpilot/compare/v0.2.3...v0.2.4
+[0.2.3]: https://github.com/pjkwon/docpilot/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/pjkwon/docpilot/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/pjkwon/docpilot/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/pjkwon/docpilot/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/pjkwon/docpilot/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/pjkwon/docpilot/releases/tag/v0.1.0

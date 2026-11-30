@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -39,7 +38,9 @@ def _resolve_embed_fn():
         bge_embed_fn, default_embed_fn, openai_embed_fn, voyage_embed_fn, sentence_embed_fn,
     )
 
-    raw = os.environ.get("DOCPILOT_EMBED", "").strip()
+    from docpilot._env import getenv
+
+    raw = (getenv("DOCPILOT_EMBED") or "").strip()
     if not raw:
         return default_embed_fn()
 

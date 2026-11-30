@@ -175,6 +175,8 @@ def retrieve_context(
     collection: str | None = None,
     embed_fn=None,
     database_url: str | None = None,
+    bm25_weight: float = 1.0,
+    vec_weight: float = 1.0,
 ) -> RetrievedContext:
     """
     Index data_folder and retrieve relevant context for a template's sections — no LLM call.
@@ -188,41 +190,46 @@ def retrieve_context(
                  Pass the same embed_fn used elsewhere against this DB, or vector search may
                  silently disagree with previously indexed embeddings (see DocPilot docstring).
     database_url: defaults to DOCPILOT_DATABASE_URL / ~/docpilot.db, same as DocPilot().
+    bm25_weight / vec_weight: RRF weights of the hybrid search — see DocPilot.generate().
     """
-    template_path, db_sections_meta = _resolve_template_path(template)
-    template_path, sections, instructions = _resolve_sections(template, template_path, db_sections_meta)
-
     if embed_fn is None:
         from docpilot.search.embedding import default_embed_fn
         embed_fn = default_embed_fn()
 
     from docpilot.db import client as db_client
     from docpilot.search.embedding import embedding_dim
-    db_client.init(database_url)
-    db_client.create_tables(embedding_dim=embedding_dim(embed_fn))
+    db = db_client.init(database_url)
+    with db_client.use(db):  # 템플릿 조회부터 검색까지 이 DB에서 (DB 저장 템플릿도 이름으로 찾음)
+        db_client.create_tables(embedding_dim=embedding_dim(embed_fn))
 
-    from docpilot.db import indexer
-    doc_ids = indexer.index_folder(
-        data_folder, embed_fn=embed_fn, force=reindex, collection=collection
-    )
-    if not doc_ids:
-        raise DocPilotError(
-            "데이터 폴더에서 인덱싱된 문서가 없습니다.",
-            detail=(
-                f"{data_folder} 에서 지원하는 파일을 찾지 못했거나 "
-                "모든 파일의 수집(ingestion)에 실패했습니다. "
-                "지원 형식: .txt .md .csv .hwpx .hwp .docx .pdf"
-            ),
+        template_path, db_sections_meta = _resolve_template_path(template)
+        template_path, sections, instructions = _resolve_sections(template, template_path, db_sections_meta)
+
+        from docpilot.db import indexer
+        doc_ids = indexer.index_folder(
+            data_folder, embed_fn=embed_fn, force=reindex, collection=collection
         )
+        if not doc_ids:
+            raise DocPilotError(
+                "데이터 폴더에서 인덱싱된 문서가 없습니다.",
+                detail=(
+                    f"{data_folder} 에서 지원하는 파일을 찾지 못했거나 "
+                    "모든 파일의 수집(ingestion)에 실패했습니다. "
+                    "지원 형식: .txt .md .csv .hwpx .hwp .docx .pdf"
+                ),
+            )
 
-    from docpilot.search.models import SearchFilter
-    if collection is not None:
-        filters = SearchFilter(collection=collection)
-    else:
-        filters = SearchFilter(source_pattern=f"{Path(data_folder).resolve()}{os.sep}*")
+        from docpilot.search.models import SearchFilter
+        if collection is not None:
+            filters = SearchFilter(collection=collection)
+        else:
+            filters = SearchFilter(source_pattern=f"{Path(data_folder).resolve()}{os.sep}*")
 
-    from docpilot.mapping.rag import retrieve as rag_retrieve
-    context = rag_retrieve(sections, embed_fn=embed_fn, top_k=top_k, filters=filters)
+        from docpilot.mapping.rag import retrieve as rag_retrieve
+        context = rag_retrieve(
+            sections, embed_fn=embed_fn, top_k=top_k, filters=filters,
+            bm25_weight=bm25_weight, vec_weight=vec_weight,
+        )
 
     return RetrievedContext(
         template=str(template_path),

@@ -49,11 +49,16 @@ class RagMapper:
         instructions: str | None = None,
         top_k: int | None = None,
         filters: SearchFilter | None = None,
+        bm25_weight: float = 1.0,
+        vec_weight: float = 1.0,
     ) -> MappingResult:
         effective_top_k = top_k if top_k is not None else self._top_k
 
         for attempt in range(_MAX_CONTEXT_RETRIES + 1):
-            content = self.retrieve_content(sections, top_k=effective_top_k, filters=filters)
+            content = self.retrieve_content(
+                sections, top_k=effective_top_k, filters=filters,
+                bm25_weight=bm25_weight, vec_weight=vec_weight,
+            )
             try:
                 return self._mapper.map(content, sections, instructions)
             except ContextExceededError:
@@ -71,6 +76,8 @@ class RagMapper:
         sections: list[TemplateSection],
         top_k: int | None = None,
         filters: SearchFilter | None = None,
+        bm25_weight: float = 1.0,
+        vec_weight: float = 1.0,
     ) -> str:
         """Retrieve and assemble relevant chunks for the given sections."""
         effective_top_k = top_k if top_k is not None else self._top_k
@@ -80,6 +87,8 @@ class RagMapper:
             top_k=effective_top_k,
             use_reranker=self._use_reranker,
             filters=filters,
+            bm25_weight=bm25_weight,
+            vec_weight=vec_weight,
         )
 
 
@@ -89,6 +98,8 @@ def retrieve(
     top_k: int = 10,
     use_reranker: bool = False,
     filters: SearchFilter | None = None,
+    bm25_weight: float = 1.0,
+    vec_weight: float = 1.0,
 ) -> str:
     """
     Retrieve and assemble relevant chunks for the given sections — no LLM call.
@@ -98,12 +109,14 @@ def retrieve(
     tool that hands the retrieved context to the calling client for generation instead
     of calling an LLM API itself).
 
-    embed_fn: if provided, runs morpheme AND + vector search in parallel and merges via RRF.
-              When omitted, runs morpheme AND with OR fallback.
+    Searches with ``docpilot.search.hybrid.hybrid()`` — the same morpheme AND + vector RRF
+    search ``DocPilot.search(mode="hybrid")`` uses; bm25_weight/vec_weight are its RRF weights.
     use_reranker: if True, re-scores candidates with BGE reranker (BAAI/bge-reranker-v2-m3).
                   Retrieves top_k * 3 candidates first, then reranks down to top_k.
     """
-    return _assemble(_retrieve(sections, embed_fn, top_k, use_reranker, filters))
+    return _assemble(
+        _retrieve(sections, embed_fn, top_k, use_reranker, filters, bm25_weight, vec_weight)
+    )
 
 
 def _retrieve(
@@ -112,6 +125,8 @@ def _retrieve(
     top_k: int,
     use_reranker: bool,
     filters: SearchFilter | None,
+    bm25_weight: float = 1.0,
+    vec_weight: float = 1.0,
 ) -> list[SearchResult]:
     query = _build_query(sections)
     # Fetch more candidates when reranking so the reranker has room to reorder
@@ -119,23 +134,21 @@ def _retrieve(
 
     from docpilot.exceptions import SearchError
     from docpilot.search import morpheme as mor_search
+    from docpilot.search.hybrid import hybrid
 
-    if embed_fn is not None:
-        # Hybrid: morpheme AND + vector in parallel, merged via RRF
-        from docpilot.search import embedding as emb_search
-        try:
-            morph_results = mor_search.search(query, top_k=candidate_k, or_fallback=False, filters=filters)
-        except SearchError:
-            morph_results = []
-        vec_results = emb_search.search(query, embed_fn, top_k=candidate_k, filters=filters)
-        results = _rrf_merge(morph_results, vec_results, top_k=candidate_k)
-        if not results:
-            # Both empty → OR as last resort
-            try:
-                results = mor_search.search(query, top_k=candidate_k, or_fallback=True, filters=filters)
-            except SearchError:
-                return []
-    else:
+    # 질의가 섹션 이름을 모두 이어 붙인 것이라 형태소 OR은 거의 모든 청크에 걸린다 —
+    # 먼저 형태소 AND(+벡터)로 찾고, 아무것도 없을 때만 OR로 넓힌다.
+    try:
+        results = hybrid(
+            query, embed_fn=embed_fn, top_k=candidate_k, filters=filters, or_fallback=False,
+            bm25_weight=bm25_weight, vec_weight=vec_weight,
+        )
+    except SearchError:
+        results = []
+        if embed_fn is not None:  # kiwipiepy 미설치 등 형태소 검색 자체가 안 될 때는 벡터만
+            from docpilot.search import embedding as emb_search
+            results = emb_search.search(query, embed_fn, top_k=candidate_k, filters=filters)
+    if not results:
         try:
             results = mor_search.search(query, top_k=candidate_k, or_fallback=True, filters=filters)
         except SearchError:
@@ -146,37 +159,6 @@ def _retrieve(
         results = reranker_mod.rerank(query, results, top_k)
 
     return results[:top_k]
-
-
-def _rrf_merge(
-    results_a: list[SearchResult],
-    results_b: list[SearchResult],
-    top_k: int,
-    k: int = 60,
-) -> list[SearchResult]:
-    """Reciprocal Rank Fusion: score = Σ 1/(k + rank). k=60 is the standard default."""
-    scores: dict[int, float] = {}
-    by_id: dict[int, SearchResult] = {}
-
-    for rank, r in enumerate(results_a, 1):
-        scores[r.chunk_id] = scores.get(r.chunk_id, 0.0) + 1.0 / (k + rank)
-        by_id[r.chunk_id] = r
-
-    for rank, r in enumerate(results_b, 1):
-        scores[r.chunk_id] = scores.get(r.chunk_id, 0.0) + 1.0 / (k + rank)
-        by_id.setdefault(r.chunk_id, r)
-
-    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-    return [
-        SearchResult(
-            chunk_id=by_id[cid].chunk_id,
-            document_id=by_id[cid].document_id,
-            source=by_id[cid].source,
-            content=by_id[cid].content,
-            score=rrf_score,
-        )
-        for cid, rrf_score in ranked[:top_k]
-    ]
 
 
 def _build_query(sections: list[TemplateSection]) -> str:
