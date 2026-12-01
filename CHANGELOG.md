@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### Added
 - `generate()`·`retrieve_context()`에 `bm25_weight`/`vec_weight` 파라미터 — RAG 검색의 RRF 가중치 (기본 각 1.0, 기존 동작과 같음)
 - Claude Code 스킬 CLI에 LLM 없이 문서를 만드는 `describe`/`retrieve`/`fill` 서브커맨드 — MCP 서버의 `describe_template`/`retrieve_context`/`fill_template`와 같은 흐름으로, 호출한 에이전트가 내용을 직접 쓰고 CLI는 조립만 함(API 키 불필요). SKILL.md는 이 흐름을 기본으로 안내하고 `generate`는 사용자가 원할 때만 쓰도록 변경
