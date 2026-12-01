@@ -242,7 +242,7 @@ if __name__ == "__main__":
 
     _init_buf = io.StringIO()
     with contextlib.redirect_stdout(_init_buf), contextlib.redirect_stderr(_init_buf):
-        hwp = pyhwpx.Hwp(visible=False)
+        hwp = pyhwpx.Hwp(new=True, visible=False)
 
     results = []
     try:

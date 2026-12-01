@@ -183,8 +183,9 @@ def _default_output(template: str, ext: str = ".hwpx") -> str:
     tpl_ext = Path(template).suffix.lower()
     if tpl_ext in (".docx", ".pdf"):
         ext = tpl_ext
-    docs = Path.home() / "Documents"
-    docs.mkdir(exist_ok=True)
+    from docpilot.paths import documents_dir
+    docs = documents_dir()  # 실제 '문서' 폴더 (OneDrive 리디렉션 반영)
+    docs.mkdir(parents=True, exist_ok=True)
     return str(docs / f"docpilot_{ts}{ext}")
 
 
@@ -311,7 +312,8 @@ def fill_template(
         template: 템플릿 파일 경로 또는 내장 템플릿 이름 (report/gonmun/minutes/proposal)
         sections: {"섹션명": "내용", ...} — 목록 섹션은 list[str] 또는 개행(\\n)으로 구분한 문자열
         output: 출력 파일 경로 — 확장자가 출력 형식을 결정합니다 (.hwpx / .pdf / .docx).
-                미지정 시 ~/Documents/docpilot_YYYYMMDD_HHMMSS.hwpx 에 저장됩니다.
+                미지정 시 사용자의 '문서' 폴더(OneDrive 등으로 옮겨져 있으면 그 위치)에
+                docpilot_YYYYMMDD_HHMMSS.hwpx 로 저장됩니다.
     """
     from docpilot import fill_template as _fill_template
     from docpilot.exceptions import DocPilotError

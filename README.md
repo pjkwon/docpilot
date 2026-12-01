@@ -1228,7 +1228,7 @@ pip install "smart-docgen[mcp] @ git+https://github.com/pjkwon/docpilot.git" //G
 |------|------|
 | `describe_template` | 템플릿의 채움 구조 확인 — 정확한 섹션 키, 섹션별 규칙/설명, `fill_template`에 그대로 넘길 예시 dict 반환. LLM/RAG 호출 없이 즉시 반환 |
 | `retrieve_context` | (선택) 데이터 폴더를 인덱싱하고 템플릿 섹션과 관련된 청크만 형태소+벡터 하이브리드 검색으로 골라 반환. 데이터가 커서 에이전트가 직접 다 읽기 부담스러울 때 사용. LLM 호출·API 키 불필요 |
-| `fill_template` | 작성된 섹션 내용을 템플릿에 채워 문서 생성 (.hwpx/.docx/.pdf). LLM/RAG 호출 없이 순수 기계적으로 조립 (output 미지정 시 `~/Documents/docpilot_YYYYMMDD_HHMMSS.hwpx`) |
+| `fill_template` | 작성된 섹션 내용을 템플릿에 채워 문서 생성 (.hwpx/.docx/.pdf). LLM/RAG 호출 없이 순수 기계적으로 조립 (output 미지정 시 사용자의 '문서' 폴더 — OneDrive 등으로 옮겨져 있으면 그 위치 — 의 `docpilot_YYYYMMDD_HHMMSS.hwpx`) |
 | `generate_template` | 샘플 HWPX → 재사용 가능한 템플릿 생성 |
 | `convert_document` | 한컴오피스 COM 자동화로 문서 포맷 변환. hwp/hwpx→docx, hwp→hwpx 지원 (Windows + 한컴오피스 설치 환경 전용). docx→hwpx는 미지원 — 아래 [알려진 이슈](#알려진-이슈) 참고 |
 

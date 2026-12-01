@@ -31,7 +31,7 @@ for hwp_path in hwp_files:
     _buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(_buf), contextlib.redirect_stderr(_buf):
-            hwp = pyhwpx.Hwp(visible=False)
+            hwp = pyhwpx.Hwp(new=True, visible=False)
             hwp.open(str(hwp_path.resolve()))
             hwp.save_as(str(hwpx_out.resolve()), format="HWPX")
         print(f"hwpx 저장 : {hwpx_out}")

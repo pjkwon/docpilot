@@ -42,18 +42,20 @@ _KNOWN_UNSUPPORTED = {(".docx", ".hwpx")}
 
 def _default_generate_output(template: str) -> str:
     """docpilot.mcp_server._default_output()(MCP fill_template의 기본 경로)과 같은 규칙: 미지정 시
-    ~/Documents/docpilot_YYYYMMDD_HHMMSS.<ext>에 저장 (ext는 템플릿이 .docx/.pdf면
-    그것을 따르고, 그 외(내장 템플릿 이름 포함)엔 .hwpx). mcp_server는 mcp 패키지가 있어야
-    import되므로 가져다 쓰지 않고 여기 따로 둔다."""
+    사용자의 '문서' 폴더(OneDrive 등으로 리디렉션돼 있으면 그 위치)에 docpilot_YYYYMMDD_HHMMSS.<ext>로
+    저장 (ext는 템플릿이 .docx/.pdf면 그것을 따르고, 그 외(내장 템플릿 이름 포함)엔 .hwpx).
+    mcp_server는 mcp 패키지가 있어야 import되므로 가져다 쓰지 않고 여기 따로 둔다."""
     from datetime import datetime
+
+    from docpilot.paths import documents_dir
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     ext = ".hwpx"
     tpl_ext = Path(template).suffix.lower()
     if tpl_ext in (".docx", ".pdf"):
         ext = tpl_ext
-    docs = Path.home() / "Documents"
-    docs.mkdir(exist_ok=True)
+    docs = documents_dir()
+    docs.mkdir(parents=True, exist_ok=True)
     return str(docs / f"docpilot_{ts}{ext}")
 
 
@@ -225,7 +227,7 @@ def main() -> None:
     p_generate = sub.add_parser("generate", help="데이터 폴더 + 플레이스홀더 템플릿으로 문서 생성")
     p_generate.add_argument("--data", required=True, help="데이터 폴더 경로")
     p_generate.add_argument("--template", required=True, help="템플릿 파일 경로(.hwpx/.docx/.pdf) 또는 내장 템플릿 이름")
-    p_generate.add_argument("--output", help="출력 파일 경로 (미지정 시 ~/Documents/docpilot_YYYYMMDD_HHMMSS.<ext>에 저장)")
+    p_generate.add_argument("--output", help="출력 파일 경로 (미지정 시 '문서' 폴더의 docpilot_YYYYMMDD_HHMMSS.<ext>에 저장)")
     p_generate.add_argument(
         "--llm", default=None, choices=["claude", "openai", "gemini", "grok", "ollama"],
         help="LLM 제공자 (미지정 시 DOCPILOT_LLM 환경변수, 그것도 없으면 claude)",
@@ -261,7 +263,7 @@ def main() -> None:
         "--sections", required=True,
         help='{"섹션명": "내용", ...} JSON 파일 경로 (UTF-8). "-"면 표준입력에서 읽음. 목록 섹션은 문자열 배열 가능',
     )
-    p_fill.add_argument("--output", help="출력 파일 경로 — 확장자가 형식 결정 (미지정 시 ~/Documents/docpilot_YYYYMMDD_HHMMSS.<ext>)")
+    p_fill.add_argument("--output", help="출력 파일 경로 — 확장자가 형식 결정 (미지정 시 '문서' 폴더의 docpilot_YYYYMMDD_HHMMSS.<ext>)")
     p_fill.set_defaults(func=cmd_fill)
 
     args = parser.parse_args()

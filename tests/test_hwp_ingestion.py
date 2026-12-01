@@ -55,7 +55,8 @@ class TestHwpIngestion:
         assert doc.mime_type == "application/haansofthwp"
         assert "변환된 본문" in doc.content
         assert doc.metadata["converted_via"] == "pyhwpx"
-        mock_module.Hwp.assert_called_once_with(visible=False)
+        # new=True — 사용자가 열어 둔 한글에 붙어 창을 숨기거나 닫지 않게
+        mock_module.Hwp.assert_called_once_with(new=True, visible=False)
         mock_module.Hwp.return_value.open.assert_called_once_with(str(hwp_path.resolve()))
         mock_module.Hwp.return_value.quit.assert_called_once()
 

@@ -94,7 +94,7 @@ describe의 규칙·지침을 지켜 각 섹션 내용을 쓰고, `{"섹션명":
 <python> <skill_dir>/docpilot_cli.py fill --template <템플릿> --sections <섹션.json> [--output <출력경로>]
 ```
 
-- `--output`의 확장자가 출력 형식을 결정 (`.hwpx`/`.docx`/`.pdf`). **생략 시** `~/Documents/docpilot_YYYYMMDD_HHMMSS.<ext>` (ext는 템플릿이 `.docx`/`.pdf`면 그것, 그 외(내장 템플릿 포함)는 `.hwpx`).
+- `--output`의 확장자가 출력 형식을 결정 (`.hwpx`/`.docx`/`.pdf`). **생략 시** 사용자의 '문서' 폴더(OneDrive 등으로 옮겨져 있으면 그 위치)의 `docpilot_YYYYMMDD_HHMMSS.<ext>` (ext는 템플릿이 `.docx`/`.pdf`면 그것, 그 외(내장 템플릿 포함)는 `.hwpx`).
 - 키가 빠졌거나 템플릿에 없는 키가 있으면 문서를 만들지 않고 "누락된 필수 섹션 / 템플릿에 없는 키"를 알려준다 — JSON을 고쳐 다시 실행할 것.
 - `--sections -`로 주면 표준입력에서 JSON을 읽는다.
 

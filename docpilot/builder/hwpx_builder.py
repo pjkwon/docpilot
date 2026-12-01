@@ -128,13 +128,25 @@ def _clear_lineseg(para, hp_linesegarray: str, hp_lineseg: str) -> None:
         lsa.remove(ls)
 
 
+def _own_texts(para, hp_t: str, hp_p: str) -> list:
+    """para에 직접 속한 hp:t — 표 셀 안의 중첩 문단 것은 제외."""
+    result = []
+    for el in para.iter(hp_t):
+        owner = el.getparent()
+        while owner is not None and owner.tag != hp_p:
+            owner = owner.getparent()
+        if owner is para:
+            result.append(el)
+    return result
+
+
 def _make_text_para(template_para, text: str, hp_t: str, hp_linesegarray: str, hp_lineseg: str,
                      new_id: int, para_pr_id: int | None = None):
     new_p = copy.deepcopy(template_para)
     new_p.set("id", str(new_id))
     if para_pr_id is not None:
         new_p.set("paraPrIDRef", str(para_pr_id))
-    t_elements = new_p.findall(f".//{hp_t}")
+    t_elements = _own_texts(new_p, hp_t, template_para.tag)
     if t_elements:
         t_elements[0].text = text
         for el in t_elements[1:]:
@@ -189,23 +201,27 @@ def _replace_placeholders(root, sections: dict[str, str | list[str]], header_roo
     bullet_id_cache: dict[str, int] = {}
     para_pr_id_cache: dict[tuple[int, int], int] = {}
 
+    def _fill(m) -> str:
+        key = m.group(1)
+        if key not in sections:
+            return m.group(0)  # 넘겨받지 않은 자리는 그대로 둔다
+        val = sections[key]
+        return "\n".join(val) if isinstance(val, list) else val
+
     for para in list(root.iter(hp_p)):
-        t_elements = para.findall(f".//{hp_t}")
+        # 이 문단에 직접 속한 글자만 — 표를 품은 문단에서 셀 속 글자까지 모으면 셀 내용이
+        # 첫 칸으로 합쳐진다. 셀 속 문단은 이 반복에서 따로 처리된다.
+        t_elements = _own_texts(para, hp_t, hp_p)
         if not t_elements:
             continue
 
         full_text = "".join((el.text or "") for el in t_elements)
-        match = PLACEHOLDER_RE.search(full_text)
-        if not match:
+        if not any(m.group(1) in sections for m in PLACEHOLDER_RE.finditer(full_text)):
             continue
 
-        key = match.group(1)
-        if key not in sections:
-            continue
-
-        val = sections[key]
-        fill = "\n".join(val) if isinstance(val, list) else val
-        replaced = PLACEHOLDER_RE.sub(fill, full_text, count=1)
+        # 한 문단의 자리를 모두 채운다. 함수로 바꿔 넣어야 값 속 역슬래시(경로 등)가
+        # 정규식 치환 문자로 해석되지 않는다.
+        replaced = PLACEHOLDER_RE.sub(_fill, full_text)
 
         blocks = segment_blocks(replaced)
         has_structure = any(not isinstance(b, PlainTextBlock) for b in blocks)

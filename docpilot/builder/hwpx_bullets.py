@@ -86,7 +86,8 @@ def ensure_bullet(header_root, bullets_el, glyph: str, id_cache: dict[str, int])
             return bid
 
     from lxml import etree
-    new_id = _max_id(bullets_el, hh, "bullet") + 1
+    # 한글 파일의 글머리표 id는 1부터 — 0으로 시작하면 본문 서식(heading idRef="0")과 구분이 흐려진다
+    new_id = max(_max_id(bullets_el, hh, "bullet"), 0) + 1
     bullet_el = etree.SubElement(bullets_el, f"{hh}bullet", {
         "id": str(new_id), "char": glyph, "useImage": "0",
     })
@@ -112,12 +113,18 @@ def _append_margin(parent, hh: str, hc: str, left: str) -> None:
 
 
 def _find_existing_para_pr(para_props_el, hh: str, hc: str, hp: str, bullet_id: int, depth: int) -> int | None:
-    """Scan for an hh:paraPr already wired to this (bullet_id, depth) — heading/idRef
-    identifies the bullet, the default-case margin left value identifies the depth."""
+    """Scan for an hh:paraPr already wired to this (bullet_id, depth) — heading
+    type="BULLET" + idRef identifies the bullet, the default-case margin left value
+    identifies the depth. The type check matters: plain body paraPrs carry
+    heading type="NONE" idRef="0", which would otherwise match bullet id 0."""
     left = str(depth * _MARGIN_STEP)
     for para_pr in para_props_el.findall(f"{hh}paraPr"):
         heading = para_pr.find(f"{hh}heading")
-        if heading is None or heading.get("idRef") != str(bullet_id):
+        if (
+            heading is None
+            or heading.get("type") != "BULLET"
+            or heading.get("idRef") != str(bullet_id)
+        ):
             continue
         default = para_pr.find(f"{hp}switch/{hp}default")
         if default is None:

@@ -42,7 +42,8 @@ def ingest(path: str | Path) -> IngestedDocument:
         _buf = io.StringIO()
         try:
             with contextlib.redirect_stdout(_buf), contextlib.redirect_stderr(_buf):
-                hwp = pyhwpx.Hwp(visible=False)
+                # new=True: 사용자가 열어 둔 한글에 붙지 않게 (builder/hwp_convert.py 참고)
+                hwp = pyhwpx.Hwp(new=True, visible=False)
                 hwp.open(str(path.resolve()))
                 hwp.save_as(str(hwpx_path), format="HWPX")
         except Exception as e:

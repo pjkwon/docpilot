@@ -31,7 +31,10 @@ def _com_convert(path: Path, output: Path, save_format: str, label: str) -> Path
     _buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(_buf), contextlib.redirect_stderr(_buf):
-            hwp = pyhwpx.Hwp(visible=False)
+            # new=True: 항상 새 한글 인스턴스. pyhwpx 기본값(new=False)은 이미 실행 중인 한글
+            # (사용자가 열어 둔 창, 직전 변환에서 종료 중인 인스턴스)에 붙어서 그 창을 숨기고
+            # 문서를 바꿔치기하고, 끝에 quit()으로 사용자의 한글까지 닫는다.
+            hwp = pyhwpx.Hwp(new=True, visible=False)
             if not hwp.open(str(path.resolve())):
                 raise ConversionError(
                     "파일을 여는 데 실패했습니다 (한컴오피스가 이 형식을 가져오지 못함)",
