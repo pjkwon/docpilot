@@ -21,6 +21,10 @@
 - 지원 환경을 Windows 전용으로 명시 — 필수 의존성 `pyhwpx`가 `pywin32`(Windows 전용)를 요구해 Linux·macOS에서는 설치되지 않음. README 설치 절에 안내 추가, macOS 전용 안내(Claude Desktop 설정 경로·파일 접근 권한)와 macOS/Linux 경로 예시 제거, `pyproject.toml`에 `Operating System :: Microsoft :: Windows` 분류자 추가
 
 ### Fixed
+- 템플릿 자동 생성(`generate_template()`, MCP `generate_template` 도구 포함)이 한글에서 저장한 실제 HWPX에서 "content.hml not found"로 실패하던 버그 — 예전 단일 파일 형식(`Contents/content.hml`, hwpml/2012 네임스페이스)만 읽었음. 이제 `Contents/section*.xml`과 문서가 쓰는 네임스페이스(한글은 2011)를 읽고, 제목 후보는 `header.xml`의 글자 서식(크기·굵기)과 스타일 이름("제목", "개요" 등)으로 판단. 표 안 문단의 글자가 바깥 문단 글자에 섞이던 것도 분리. 예전 형식도 계속 지원
+- 플레이스홀더 없는 .hwpx를 양식으로 쓰는 Reference Mode(`generate()`·`generate_from_content()`)에서 덧붙인 섹션 자리가 채워지지 않던 버그 — 덧붙이는 문단을 문서와 다른 네임스페이스·`run` 없는 구조(`p > t`)로 만들어 채우기 단계가 자리를 찾지 못했음(경고만 남음). 이제 문서의 네임스페이스와 `p > run > t` 구조로 만들고, 서식은 문서 본문 서식(표 밖 문단 중 글자 수가 가장 많은 서식 조합)을 씀. 기존 문단을 통째로 복제하지 않아 첫 문단의 쪽 설정(secPr)이 중복될 일도 없음. 여러 구역 문서는 마지막 구역 끝에 덧붙임
+- README의 Reference Mode·템플릿 자동 생성 설명이 실제 동작과 다르던 문제 — "원본 구조·스타일 유지"라고 했지만 실제로는 원본(첫 샘플) 내용을 그대로 두고 끝에 섹션 자리를 덧붙임. 현재 동작과 한계를 README·스킬 문서(SKILL.md)·MCP `generate_template` 도구 설명에 명시. 내장 템플릿 표의 `proposal`(실제 키는 사업 개요·추진 배경·추진 근거)·`minutes`·`report` 키 이름과 `list_templates()` 출력 예시도 실제 값으로 정정
+- 내장 `report` 템플릿 설명(sidecar)이 실제 섹션과 다르던 문제("배경 및 목적·주요내용" → 본문 섹션 2개·표), MCP 서버 안내문의 `report`·`minutes` 날짜 키 이름이 실제 키와 다르던 문제
 - README 비용 추정 출력 예시의 합계 오류 ($0.0498 → 실제 출력값 $0.0748)
 - README MCP 도구 표에 `retrieve_context`가 빠져 있던 문제, MCP 설정 안내가 없는 `generate` 도구를 언급하던 문제
 - 스킬 문서(SKILL.md)가 "RAG 검색이 `--data` 폴더로 제한되지 않는다"고 안내하던 문제 — v0.2.1부터 `--data` 폴더로 제한됨

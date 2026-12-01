@@ -10,8 +10,7 @@ from docpilot.template_generator.analyzer import (
     analyze,
 )
 
-_NS_HP = "http://www.hancom.co.kr/hwpml/2012/paragraph"
-_CONTENT_PATH = "Contents/content.hml"
+_CONTENT_PATH = "Contents/content.hml"  # 예전 단일 파일 형식
 
 
 def generate(
@@ -120,7 +119,8 @@ def _build_template(
 ) -> Path:
     """
     Copy the first sample HWPX as a structural base, then inject
-    {{section_name}} placeholders as new paragraphs at the end of the content.
+    {{section_name}} placeholders as new paragraphs at the end of the content
+    (the last section file, for multi-section documents).
     """
     try:
         from lxml import etree
@@ -128,6 +128,8 @@ def _build_template(
         raise TemplateError("lxml is required: pip install lxml") from e
 
     import tempfile
+
+    from docpilot.template_generator.extractor import section_names
 
     base_hwpx = Path(base_hwpx)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -138,12 +140,13 @@ def _build_template(
         try:
             with zipfile.ZipFile(base_hwpx, "r") as zf:
                 zf.extractall(tmp_path)
+                sections_in_zip = section_names(zf)
         except zipfile.BadZipFile as e:
             raise TemplateError("Invalid base HWPX file", detail=str(e)) from e
 
         content_file = tmp_path / _CONTENT_PATH
-        if not content_file.exists():
-            content_file = tmp_path / "Contents/section0.xml"
+        if not content_file.exists() and sections_in_zip:
+            content_file = tmp_path / sections_in_zip[-1]  # 문서 끝 = 마지막 구역
         if not content_file.exists():
             raise TemplateError("content.hml or section0.xml not found in base HWPX")
 
@@ -165,59 +168,77 @@ def _build_template(
 
 
 def _inject_placeholders(root, sections: list[str]) -> None:
-    import copy
-    from lxml import etree
+    from docpilot.template_generator.extractor import detect_hp_ns
 
-    hp = _NS_HP
+    hp = detect_hp_ns(root)
     hp_p = f"{{{hp}}}p"
-    hp_run = f"{{{hp}}}run"
-    hp_t = f"{{{hp}}}t"
-    hp_linesegarray = f"{{{hp}}}linesegarray"
-    hp_lineseg = f"{{{hp}}}lineseg"
 
     body = root.find(f".//{{{hp}}}body")
     if body is None:
         body = root.find(f".//{{{hp}}}sec")
     if body is None:
-        body = root
+        body = root  # 실제 형식: section*.xml의 루트(hs:sec)가 곧 본문
 
-    style_para = _find_body_para(root, hp_p, hp_run)
+    style = _body_style(root, hp)
     base_id = _max_para_id(root, hp_p)
 
     for i, section in enumerate(sections):
-        if style_para is not None:
-            new_p = copy.deepcopy(style_para)
-            new_p.set("id", str(base_id + 10000 + i))
-            t_elements = new_p.findall(f".//{hp_t}")
-            if t_elements:
-                t_elements[0].text = f"{{{{{section}}}}}"
-                for el in t_elements[1:]:
-                    el.text = ""
-            lsa = new_p.find(hp_linesegarray)
-            if lsa is not None:
-                for ls in list(lsa.findall(hp_lineseg)):
-                    lsa.remove(ls)
-            body.append(new_p)
-        else:
-            p = etree.SubElement(body, hp_p)
-            t = etree.SubElement(p, hp_t)
-            t.text = f"{{{{{section}}}}}"
+        body.append(_new_paragraph(hp, str(base_id + 10000 + i), style, f"{{{{{section}}}}}"))
 
 
-def _find_body_para(root, hp_p: str, hp_run: str):
-    """본문 스타일을 가진 첫 번째 non-table 문단을 반환한다 (스타일 복제용)."""
+def _new_paragraph(hp: str, para_id: str, style: dict[str, str], text: str):
+    """문단 하나 — <hp:p 속성><hp:run charPrIDRef><hp:t>text</hp:t></hp:run></hp:p>.
+
+    기존 문단을 통째로 복제하지 않는다: 문서 첫 문단의 run에는 쪽 설정(secPr)·단 설정 같은
+    컨트롤이 들어 있어서, 복제하면 구역 정의가 중복된다.
+    """
+    from lxml import etree
+
+    p = etree.Element(f"{{{hp}}}p", nsmap={"hp": hp})
+    p.set("id", para_id)
+    for attr in ("paraPrIDRef", "styleIDRef"):
+        p.set(attr, style.get(attr, "0"))
+    p.set("pageBreak", "0")
+    p.set("columnBreak", "0")
+    p.set("merged", "0")
+    run = etree.SubElement(p, f"{{{hp}}}run")
+    run.set("charPrIDRef", style.get("charPrIDRef", "0"))
+    t = etree.SubElement(run, f"{{{hp}}}t")
+    t.text = text
+    return p
+
+
+def _body_style(root, hp: str) -> dict[str, str]:
+    """본문 문단 서식 ID — 표 밖 문단 중 글자 수 합계가 가장 많은 (문단·스타일·글자) 서식 조합.
+
+    문단 개수로 세면 "제목 1개 + 본문 1개" 구성에서 제목과 본문이 동점이 되어 제목 서식이
+    뽑힐 수 있다. 제목은 짧고 본문은 길므로 글자 수로 센다.
+    """
+    from collections import Counter
+
+    from docpilot.template_generator.extractor import own_elements
+
+    hp_p, hp_run, hp_t = f"{{{hp}}}p", f"{{{hp}}}run", f"{{{hp}}}t"
+    counts: Counter = Counter()
     for para in root.iter(hp_p):
-        runs = para.findall(f".//{hp_run}")
-        if not runs:
+        if _para_in_table(para):
             continue
-        if not any(run.get("charPrIDRef") is not None for run in runs):
+        text_runs = [
+            r for r in own_elements(para, hp_run, hp_p)
+            if any((t.text or "").strip() for t in r.findall(hp_t))
+        ]
+        if not text_runs:
             continue
-        if not _para_in_table(para):
-            return para
-    for para in root.iter(hp_p):
-        if para.findall(f".//{hp_run}"):
-            return para
-    return None
+        chars = sum(len((t.text or "").strip()) for r in text_runs for t in r.findall(hp_t))
+        counts[(
+            para.get("paraPrIDRef", "0"),
+            para.get("styleIDRef", "0"),
+            text_runs[0].get("charPrIDRef", "0"),
+        )] += chars
+    if not counts:
+        return {}
+    para_pr, style_ref, char_pr = counts.most_common(1)[0][0]
+    return {"paraPrIDRef": para_pr, "styleIDRef": style_ref, "charPrIDRef": char_pr}
 
 
 def _para_in_table(element) -> bool:
