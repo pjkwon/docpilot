@@ -5,8 +5,12 @@ on:
     tags:
       - "v*"
 
+# PyPI 발행은 예전 저장소(pjkwon/docpilot)에서만 한다 — PyPI Trusted Publisher가 그 저장소로 등록돼 있음.
+# 같은 코드를 회사 저장소(nsoft-pjkwon/docpilot)에도 올리므로, 거기서 태그를 push해도 발행하지 않게
+# 저장소 이름으로 막는다 (회사 저장소에서는 job이 건너뛰어짐 — 실패 아님).
 jobs:
   build:
+    if: github.repository == 'pjkwon/docpilot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +31,7 @@ jobs:
 
   publish:
     needs: build
+    if: github.repository == 'pjkwon/docpilot'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
