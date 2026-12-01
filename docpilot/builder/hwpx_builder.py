@@ -235,6 +235,8 @@ def _replace_placeholders(root, sections: dict[str, str | list[str]], header_roo
             for line in lines:
                 new_paras.append(_make_text_para(para, line, hp_t, hp_linesegarray, hp_lineseg, next_id))
                 next_id += 1
+            for new_p in new_paras[1:]:
+                strip_page_controls(new_p, hp_ns)
             parent.remove(para)
             for j, new_p in enumerate(new_paras):
                 parent.insert(idx + j, new_p)
@@ -296,8 +298,34 @@ def _replace_placeholders(root, sections: dict[str, str | list[str]], header_roo
         if not new_elements:
             continue
 
+        for new_p in new_elements[1:]:
+            strip_page_controls(new_p, hp_ns)
         parent.remove(para)
         for j, new_p in enumerate(new_elements):
             parent.insert(idx + j, new_p)
 
     return header_dirty
+
+
+# 문단 run 안에서 쪽·구역 단위 설정을 담는 요소 — secPr 자체, 또는 이 중 하나를 감싼 hp:ctrl.
+# 하이퍼링크·책갈피 같은 글자 속 컨트롤(hp:ctrl > fieldBegin 등)은 해당하지 않는다.
+PAGE_CONTROLS = frozenset({"secPr", "colPr", "header", "footer", "pageNum", "pageHiding", "newNum", "pageNumCtrl"})
+
+
+def is_page_control(el) -> bool:
+    from lxml import etree
+
+    name = etree.QName(el).localname
+    return name == "secPr" or (name == "ctrl" and any(etree.QName(c).localname in PAGE_CONTROLS for c in el))
+
+
+def strip_page_controls(para, hp_ns: str) -> None:
+    """복제한 문단에서 쪽 설정·쪽 단위 컨트롤을 뺀다.
+
+    문서 첫 문단(쪽 설정 secPr이 있는 문단)의 자리를 여러 줄 값으로 채우면 줄마다 문단을 복제하는데,
+    두 번째 문단부터 쪽 설정이 그대로 있으면 구역 정의가 중복된다.
+    """
+    for run in para.findall(f"{{{hp_ns}}}run"):
+        for child in list(run):
+            if is_page_control(child):
+                run.remove(child)

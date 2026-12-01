@@ -106,13 +106,17 @@ describe의 규칙·지침을 지켜 각 섹션 내용을 쓰고, `{"섹션명":
 ```bash
 <python> <skill_dir>/docpilot_cli.py generate --data <데이터폴더> --template <템플릿> [--output <출력경로>] \
     [--llm claude|openai|gemini|grok|ollama] [--model <모델명>] \
-    [--reindex] [--extra-instructions "지침"] [--instructions-doc <경로>] [--top-k 10]
+    [--reindex] [--extra-instructions "지침"] [--instructions-doc <경로>] [--top-k 10] \
+    [--reference-mode style|layout]
 ```
 
 - `--llm` / `--model`: 사용자가 특정 제공자·모델을 요청했을 때만 지정한다. 생략하면 `DOCPILOT_LLM`/`DOCPILOT_MODEL` 또는 기본값(claude, 제공자 기본 모델)을 쓴다.
 - 제공자별로 키가 필요하다: `claude`→`ANTHROPIC_API_KEY`, `openai`→`OPENAI_API_KEY`, `gemini`→`GEMINI_API_KEY`, `grok`→`XAI_API_KEY`, `ollama`→키 불필요(로컬 서버). 값을 찾는 곳은 ① 셸에 설정된 OS 환경변수(우선), ② CLI 실행 시점의 현재 작업 디렉터리와 그 상위 폴더에서 처음 찾은 `.env`.
 - 키가 둘 다 없으면 **직접 `.env`를 만들거나 키를 추측하지 말고** 사용자에게 어떻게 설정할지 물어볼 것. 확인은 존재 여부만 하고 키 값 자체를 출력하지 말 것.
-- 템플릿에 `{{플레이스홀더}}`가 하나도 없으면 Reference Mode로 동작 — LLM이 문서 구조를 추론해서 임시 템플릿을 만든 뒤 생성한다. 이때 결과 문서에는 **원본 문서 내용이 앞에 그대로 남고 새 내용은 끝에 덧붙는다**(.pdf/.txt 원본이면 내장 `report` 양식의 빈 자리 `{{...}}`도 남는다). 사용자에게 미리 알릴 것.
+- 템플릿에 `{{플레이스홀더}}`가 하나도 없으면 Reference Mode로 동작 — 그 문서로 임시 템플릿을 만든 뒤 생성한다. `--reference-mode`로 방식을 고른다:
+  - `style`(기본): 원본의 글꼴·문단 서식·쪽 설정으로 **새 문서**를 만든다. LLM이 원본 내용에서 섹션 이름을 추론(호출 1회 추가)하고 섹션마다 제목 + 내용을 넣는다. 원본 내용은 남지 않는다. .pdf/.txt 원본은 내장 `report` 양식 서식으로 .hwpx를 만든다.
+  - `layout`: **원본 배치 유지** — 원본의 문서 제목·작성일·섹션 제목은 그대로 두고 각 섹션 제목 아래 본문(표 포함)만 새 내용으로 바꾼다. 추론 호출 없음. .hwpx/.docx 원본만 가능하고, 원본에서 제목(14pt 이상 굵은 글씨 또는 "제목"·"개요" 스타일)을 못 찾으면 실패한다.
+  - 사용자가 "이 문서 형식대로", "이 양식 그대로 내용만 바꿔서"처럼 원본 배치를 원하면 `layout`, 그 외엔 기본값을 쓴다. 머리 부분(제목·작성일)은 `layout`에서 원본 글자 그대로 남는다는 점을 알려줄 것.
 - 템플릿이 `.docx`이고 `--output`이 `.hwpx`면 내부적으로 자동 변환 후 진행한다 (Windows + 한컴오피스 필요, 위 "미지원" 이슈가 있으면 여기서도 실패할 수 있음).
 - 데이터 폴더는 매 호출 시 자동 인덱싱된다 (변경분만, `--reindex`로 강제 가능).
 

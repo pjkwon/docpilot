@@ -8,8 +8,11 @@
 ### Added
 - `generate()`·`retrieve_context()`에 `bm25_weight`/`vec_weight` 파라미터 — RAG 검색의 RRF 가중치 (기본 각 1.0, 기존 동작과 같음)
 - Claude Code 스킬 CLI에 LLM 없이 문서를 만드는 `describe`/`retrieve`/`fill` 서브커맨드 — MCP 서버의 `describe_template`/`retrieve_context`/`fill_template`와 같은 흐름으로, 호출한 에이전트가 내용을 직접 쓰고 CLI는 조립만 함(API 키 불필요). SKILL.md는 이 흐름을 기본으로 안내하고 `generate`는 사용자가 원할 때만 쓰도록 변경
+- Reference Mode(플레이스홀더 없는 문서를 `template`으로 쓰기)에 `reference_mode` 옵션 — `generate()`·`generate_from_content()`·`estimate_cost()`·`estimate_cost_from_content()`·`benchmark()`·`benchmark_from_content()`, 스킬 CLI `generate --reference-mode`. `"style"`(기본)은 같은 스타일의 새 문서, `"layout"`은 원본 배치를 유지하고 섹션 제목 아래 본문(표·그림 포함)만 교체(.hwpx·.docx만). `layout`은 섹션 이름을 원본의 제목 글자에서 바로 얻어 구조 추론용 LLM 호출이 없음. 섹션 제목을 못 찾으면 오류
 
 ### Changed
+- **Reference Mode 결과 문서 변경** — 예전엔 원본 복사본 끝에 섹션 자리를 덧붙여, 결과 문서 앞부분에 원본 내용이 그대로 남았음. 이제 기본(`reference_mode="style"`)은 원본의 글꼴·문단 서식·쪽 설정만 쓰고 본문을 새로 만듦: 섹션마다 제목 문단(원본의 섹션 제목 서식, 글자 = 섹션 이름) + 내용 자리(원본의 본문 서식). 첫 섹션 이름이 "제목"류면 문서 제목 서식으로 넣음. 여러 구역 .hwpx는 첫 구역의 쪽 설정만 씀
+- 템플릿 자동 생성(`generate_template()`, MCP 도구 포함)도 같은 방식으로 변경 — 첫 샘플의 원래 내용이 템플릿에 남지 않고, 공통 섹션마다 제목 + `{{섹션}}` 문단이 들어감. DOCX 템플릿 생성도 같음
 - RAG 검색(`generate()`·`retrieve_context()`)이 `search(mode="hybrid")`와 같은 `hybrid()`를 쓰도록 통일 — 예전엔 `mapping/rag.py`에 별도 RRF 구현(가중치 고정, 후보 수 top_k)이 있어 검색으로 맞춘 가중치가 생성에 반영되지 않았음. 후보를 레인별 top_k×3개까지 가져와 병합하므로 `generate()`의 검색 결과가 이전과 조금 다를 수 있음. 형태소 AND가 비고 벡터도 비면 형태소 OR로 넓히는 폴백은 유지
 - `hybrid()`가 형태소가 하나도 안 나오는 질의에 오류를 내던 것을, `embed_fn`이 있으면 벡터 결과만 반환하도록 변경 (kiwipiepy 미설치는 기존처럼 오류)
 - 로컬 임베딩 모델(`default_embed_fn`/`sentence_embed_fn`/`bge_embed_fn`)을 (모델, 장치, 옵션)별로 프로세스당 한 번만 메모리에 올려 공유 — 예전엔 `DocPilot()`을 만들 때마다 같은 모델을 다시 로드했음(docpilot-ui는 요청마다)
@@ -22,8 +25,10 @@
 
 ### Fixed
 - 템플릿 자동 생성(`generate_template()`, MCP `generate_template` 도구 포함)이 한글에서 저장한 실제 HWPX에서 "content.hml not found"로 실패하던 버그 — 예전 단일 파일 형식(`Contents/content.hml`, hwpml/2012 네임스페이스)만 읽었음. 이제 `Contents/section*.xml`과 문서가 쓰는 네임스페이스(한글은 2011)를 읽고, 제목 후보는 `header.xml`의 글자 서식(크기·굵기)과 스타일 이름("제목", "개요" 등)으로 판단. 표 안 문단의 글자가 바깥 문단 글자에 섞이던 것도 분리. 예전 형식도 계속 지원
-- 플레이스홀더 없는 .hwpx를 양식으로 쓰는 Reference Mode(`generate()`·`generate_from_content()`)에서 덧붙인 섹션 자리가 채워지지 않던 버그 — 덧붙이는 문단을 문서와 다른 네임스페이스·`run` 없는 구조(`p > t`)로 만들어 채우기 단계가 자리를 찾지 못했음(경고만 남음). 이제 문서의 네임스페이스와 `p > run > t` 구조로 만들고, 서식은 문서 본문 서식(표 밖 문단 중 글자 수가 가장 많은 서식 조합)을 씀. 기존 문단을 통째로 복제하지 않아 첫 문단의 쪽 설정(secPr)이 중복될 일도 없음. 여러 구역 문서는 마지막 구역 끝에 덧붙임
-- README의 Reference Mode·템플릿 자동 생성 설명이 실제 동작과 다르던 문제 — "원본 구조·스타일 유지"라고 했지만 실제로는 원본(첫 샘플) 내용을 그대로 두고 끝에 섹션 자리를 덧붙임. 현재 동작과 한계를 README·스킬 문서(SKILL.md)·MCP `generate_template` 도구 설명에 명시. 내장 템플릿 표의 `proposal`(실제 키는 사업 개요·추진 배경·추진 근거)·`minutes`·`report` 키 이름과 `list_templates()` 출력 예시도 실제 값으로 정정
+- 실제 한글 .hwpx를 양식으로 쓰는 Reference Mode(`generate()`·`generate_from_content()`)에서 섹션 자리가 채워지지 않던 버그 — 자리 문단을 문서와 다른 네임스페이스·`run` 없는 구조(`p > t`)로 만들어 채우기 단계가 자리를 찾지 못했음(경고만 남음). 새 방식(위 Changed)은 원본 문단을 복제해 글자만 바꾸므로 문서의 네임스페이스·`p > run > t` 구조·서식 ID를 그대로 씀
+- `.pdf`·`.txt`·`.md` 등을 양식으로 쓰는 Reference Mode에서 결과 문서에 내장 `report` 양식의 자리 10개(`{{보고서 제목}}` 등)가 채워지지 않은 채 남던 버그 — report를 베이스로 끝에 섹션을 덧붙였음. 이제 report의 서식만 쓰고 본문은 새로 만듦
+- 쪽 설정(secPr)이 든 문서 첫 문단의 자리를 여러 줄 값으로 채우면 줄마다 쪽 설정이 복제돼 구역 정의가 중복되던 문제 — 둘째 줄 문단부터는 쪽 설정·단·머리말 같은 쪽 단위 컨트롤을 뺌
+- README의 Reference Mode·템플릿 자동 생성 설명이 실제 동작과 다르던 문제 — "원본 구조·스타일 유지"라고 했지만 실제로는 원본(첫 샘플) 내용을 그대로 두고 끝에 섹션 자리를 덧붙였음 (이번 변경으로 설명과 동작을 함께 정리). 내장 템플릿 표의 `proposal`(실제 키는 사업 개요·추진 배경·추진 근거)·`minutes`·`report` 키 이름과 `list_templates()` 출력 예시도 실제 값으로 정정
 - 내장 `report` 템플릿 설명(sidecar)이 실제 섹션과 다르던 문제("배경 및 목적·주요내용" → 본문 섹션 2개·표), MCP 서버 안내문의 `report`·`minutes` 날짜 키 이름이 실제 키와 다르던 문제
 - README 비용 추정 출력 예시의 합계 오류 ($0.0498 → 실제 출력값 $0.0748)
 - README MCP 도구 표에 `retrieve_context`가 빠져 있던 문제, MCP 설정 안내가 없는 `generate` 도구를 언급하던 문제

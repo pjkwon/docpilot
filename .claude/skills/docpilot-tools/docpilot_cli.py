@@ -13,6 +13,7 @@
                                      [--llm NAME] [--model MODEL]
                                      [--reindex] [--extra-instructions TEXT]
                                      [--instructions-doc PATH] [--top-k N]
+                                     [--reference-mode style|layout]
 
 generate의 LLM은 --llm > DOCPILOT_LLM > claude 순으로 정해지고, API 키는 제공자별 환경변수
 (ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / XAI_API_KEY, Ollama는 불필요)에서 읽는다.
@@ -122,6 +123,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
             extra_instructions=args.extra_instructions,
             instructions_doc=args.instructions_doc,
             top_k=args.top_k,
+            reference_mode=args.reference_mode,
         )
     except Exception as e:
         print(f"[실패] {e}")
@@ -233,6 +235,13 @@ def main() -> None:
     p_generate.add_argument("--extra-instructions", default=None, help="추가 작성 지침 문자열")
     p_generate.add_argument("--instructions-doc", default=None, help="작성 지침으로 쓸 파일 경로 (RFP 등)")
     p_generate.add_argument("--top-k", type=int, default=10, help="RAG 검색 청크 수 (기본 10)")
+    p_generate.add_argument(
+        "--reference-mode", default="style", choices=["style", "layout"],
+        help=(
+            "템플릿에 {{}}가 없을 때(Reference Mode): style=원본 서식으로 새 문서(기본), "
+            "layout=원본 제목은 두고 제목 아래 본문만 교체(.hwpx/.docx만)"
+        ),
+    )
     p_generate.set_defaults(func=cmd_generate)
 
     p_describe = sub.add_parser("describe", help="템플릿의 섹션 키·규칙·예시를 JSON으로 출력 (LLM 없음)")

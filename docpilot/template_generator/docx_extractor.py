@@ -28,44 +28,42 @@ def extract_docx(path: str | Path) -> list[ParagraphInfo]:
     except Exception as e:
         raise TemplateError("Failed to open DOCX", detail=str(e)) from e
 
-    results: list[ParagraphInfo] = []
+    return [info for para in doc.paragraphs if (info := docx_paragraph_info(para)) is not None]
 
-    for para in doc.paragraphs:
-        text = para.text.strip()
-        if not text:
-            continue
 
-        style_name = para.style.name if para.style else ""
+def docx_paragraph_info(para) -> ParagraphInfo | None:
+    """python-docx 문단 하나의 글자·서식 정보. 글자가 없으면 None."""
+    text = para.text.strip()
+    if not text:
+        return None
 
-        font_size_pt: float | None = None
-        bold = False
+    style_name = para.style.name if para.style else ""
 
-        for run in para.runs:
-            if run.font.size is not None and font_size_pt is None:
-                font_size_pt = run.font.size.pt
-            if run.bold:
-                bold = True
+    font_size_pt: float | None = None
+    bold = False
 
-        # 스타일 체인에서 폰트 크기 상속 탐색
-        if font_size_pt is None:
-            s = para.style
-            while s is not None:
-                if s.font.size is not None:
-                    font_size_pt = s.font.size.pt
-                    break
-                s = s.base_style
+    for run in para.runs:
+        if run.font.size is not None and font_size_pt is None:
+            font_size_pt = run.font.size.pt
+        if run.bold:
+            bold = True
 
-        # 1/100 pt 단위로 변환 (ParagraphInfo.is_heading_candidate 기준과 일치)
-        font_size_hwp = int(font_size_pt * _PT_TO_HWP) if font_size_pt else None
+    # 스타일 체인에서 폰트 크기 상속 탐색
+    if font_size_pt is None:
+        s = para.style
+        while s is not None:
+            if s.font.size is not None:
+                font_size_pt = s.font.size.pt
+                break
+            s = s.base_style
 
-        results.append(
-            ParagraphInfo(
-                text=text,
-                style_id=style_name,
-                font_size=font_size_hwp,
-                bold=bold,
-                indent_level=0,
-            )
-        )
+    # 1/100 pt 단위로 변환 (ParagraphInfo.is_heading_candidate 기준과 일치)
+    font_size_hwp = int(font_size_pt * _PT_TO_HWP) if font_size_pt else None
 
-    return results
+    return ParagraphInfo(
+        text=text,
+        style_id=style_name,
+        font_size=font_size_hwp,
+        bold=bold,
+        indent_level=0,
+    )

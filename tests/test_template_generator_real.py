@@ -1,9 +1,10 @@
 """실제 한글 HWPX 형식(Contents/section0.xml + header.xml, hwpml/2011 네임스페이스)에서의
-템플릿 자동 생성·Reference Mode.
+제목 감지·템플릿 자동 생성.
 
 다른 템플릿 생성 테스트는 예전 단일 파일 형식(content.hml, 2012 네임스페이스) 가짜 파일만 써서,
 실제 한글 파일에서 "content.hml not found"·문단 0개로 실패하던 것을 잡지 못했다. 여기서는 내장
-report 템플릿(실제 형식)을 채워 만든 문서를 샘플로 쓴다.
+report 템플릿(실제 형식)을 채워 만든 문서를 샘플로 쓴다. Reference Mode(style/layout) 빌더 테스트는
+test_reference_mode_rebuild.py.
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from docpilot.template_generator.extractor import extract
 _HP_2011 = "http://www.hancom.co.kr/hwpml/2011/paragraph"
 
 
-def _filled_report(path: Path, title: str, sec1: str, sec2: str) -> Path:
+def filled_report(path: Path, title: str, sec1: str, sec2: str) -> Path:
+    """내장 report를 채운 실제 형식 문서 — 플레이스홀더 없는 원본 역할."""
     fill_template("report", {
         "보고서 제목": title,
         "작성일: YYYY년 MM월 DD일": "2026년 11월 30일",
@@ -35,15 +37,8 @@ def _filled_report(path: Path, title: str, sec1: str, sec2: str) -> Path:
     return path
 
 
-@pytest.fixture()
-def real_samples(tmp_path: Path) -> list[Path]:
-    return [
-        _filled_report(tmp_path / "a.hwpx", "공급망 점검 보고", "추진 현황", "향후 계획"),
-        _filled_report(tmp_path / "b.hwpx", "품질 개선 보고", "추진 현황", "향후 계획"),
-    ]
-
-
-def _fill_all(template: Path, out: Path) -> str:
+def fill_all(template: Path, out: Path) -> str:
+    """템플릿의 모든 키를 "[키 새 내용]"으로 채우고 section0.xml을 돌려준다. 남은 자리가 있으면 실패."""
     keys = extract_placeholders(template)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -53,6 +48,14 @@ def _fill_all(template: Path, out: Path) -> str:
     assert not unfilled, unfilled
     with zipfile.ZipFile(out) as z:
         return z.read("Contents/section0.xml").decode("utf-8")
+
+
+@pytest.fixture()
+def real_samples(tmp_path: Path) -> list[Path]:
+    return [
+        filled_report(tmp_path / "a.hwpx", "공급망 점검 보고", "추진 현황", "향후 계획"),
+        filled_report(tmp_path / "b.hwpx", "품질 개선 보고", "추진 현황", "향후 계획"),
+    ]
 
 
 def test_sample_is_real_format(real_samples):
@@ -77,35 +80,10 @@ def test_generate_template_from_real_samples(real_samples, tmp_path):
     keys = extract_placeholders(template)
     assert {"추진 현황", "향후 계획", "결론"} <= set(keys)
 
-    section = _fill_all(template, tmp_path / "out.hwpx")
-    assert "[추진 현황 새 내용]" in section
-
-
-def test_reference_mode_template_on_real_document(real_samples, tmp_path):
-    """플레이스홀더 없는 실제 문서 → (LLM이 추론했다고 가정한) 섹션 자리를 넣은 템플릿 → 채우기."""
-    from docpilot.template_generator.generator import _build_template
-
-    template = _build_template(real_samples[0], ["검토 배경", "검토 결과"], tmp_path / "ref.hwpx")
-    assert extract_placeholders(template) == ["검토 배경", "검토 결과"]
-
-    section = _fill_all(template, tmp_path / "out.hwpx")
-    assert "[검토 배경 새 내용]" in section and "{{검토 배경}}" not in section
-
-
-def test_injected_paragraph_uses_body_style_without_page_controls(real_samples, tmp_path):
-    from lxml import etree
-
-    from docpilot.template_generator.generator import _build_template
-
-    template = _build_template(real_samples[0], ["검토 배경"], tmp_path / "ref.hwpx")
     with zipfile.ZipFile(template) as z:
-        root = etree.fromstring(z.read("Contents/section0.xml"))
-    hp = f"{{{_HP_2011}}}"
-    para = next(p for p in root.iter(f"{hp}p") if "{{검토 배경}}" in "".join(p.itertext()))
+        tpl_section = z.read("Contents/section0.xml").decode("utf-8")
+    # 첫 샘플의 내용이 템플릿에 남지 않는다 (같은 스타일의 새 문서)
+    assert "본문입니다" not in tpl_section and "공급망 점검 보고" not in tpl_section
 
-    run = para.find(f"{hp}run")
-    assert run is not None and run.find(f"{hp}t").text == "{{검토 배경}}"  # p > run > t 구조
-    assert para.find(f".//{hp}secPr") is None  # 첫 문단의 쪽 설정을 복제하지 않음
-    body = next(p for p in root.iter(f"{hp}p") if "본문입니다" in "".join(p.itertext()))
-    assert para.get("paraPrIDRef") == body.get("paraPrIDRef")
-    assert run.get("charPrIDRef") == body.find(f"{hp}run").get("charPrIDRef")
+    section = fill_all(template, tmp_path / "out.hwpx")
+    assert "[추진 현황 새 내용]" in section

@@ -459,11 +459,14 @@ class DocPilot:
         collection: str | None = None,
         bm25_weight: float = 1.0,
         vec_weight: float = 1.0,
+        reference_mode: str = "style",
     ) -> GenerateResult:
         """
         Full pipeline: index → search → map → build.
 
-        template:           file path (.hwpx/.docx/.pdf) or built-in template name.
+        template:           file path (.hwpx/.docx/.pdf) or built-in template name. A file
+                            without {{placeholders}} is used as a reference document
+                            (Reference Mode) — see reference_mode.
         output:             destination file path — extension determines builder.
         reindex:            re-index data_folder even if already indexed.
         extra_instructions: additional writing guidelines injected into the LLM prompt.
@@ -475,6 +478,13 @@ class DocPilot:
         bm25_weight / vec_weight: RRF weights of the morpheme and vector lanes in RAG
                             retrieval — the same weights as search(mode="hybrid") /
                             docpilot.search.hybrid.hybrid(). Default 1.0 each.
+        reference_mode:     how a placeholder-less reference template is turned into a template.
+                            "style" (default): a new document in the reference's styles (fonts,
+                            paragraph formats, page setup) — the LLM infers section names (one
+                            extra LLM call) and each section gets a heading + a placeholder.
+                            "layout": keep the reference's layout — its section headings stay and
+                            the body under each heading becomes one placeholder; no extra LLM call,
+                            .hwpx/.docx only. Ignored for templates that have {{placeholders}}.
         """
         template_path, _db_sections_meta = self._resolve_template(template)
         output_path = Path(output)
@@ -511,6 +521,7 @@ class DocPilot:
 
         template_path, sections, _ = _resolve_sections(
             template, template_path, _db_sections_meta, mapper=self._mapper,
+            reference_mode=reference_mode,
         )
 
         from docpilot.search.models import SearchFilter
@@ -546,15 +557,15 @@ class DocPilot:
         extra_instructions: str | None = None,
         instructions_doc: str | Path | None = None,
         max_input_tokens: int | None = None,
+        reference_mode: str = "style",
     ) -> GenerateResult:
         """
         Fill a template from already-prepared content — no RAG retrieval, no data folder.
 
         content:            a finished string, a list of IngestedDocuments, or a list of file
                              paths (ingested directly, no chunking/embedding/DB storage).
-        template:            {{placeholder}} template, or a placeholder-less reference document —
-                             the latter costs one extra LLM call to infer section structure
-                             (Reference Mode, same as generate()).
+        template:            {{placeholder}} template, or a placeholder-less reference document
+                             (Reference Mode, same as generate() — see its reference_mode).
         max_input_tokens:    if set, raises MappingError when the estimated input token count
                              exceeds it. If unset, only warns — RAG's top_k has no equivalent
                              here, so there's no automatic context-size limit.
@@ -572,6 +583,7 @@ class DocPilot:
 
         template_path, sections, sidecar_instructions = _resolve_sections(
             template, template_path, db_sections_meta, mapper=self._mapper,
+            reference_mode=reference_mode,
         )
         extra_instructions = _resolve_instructions(extra_instructions, sidecar_instructions, instructions_doc)
 
@@ -682,16 +694,19 @@ class DocPilot:
         template: str | Path,
         quick: bool = False,
         collection: str | None = None,
+        reference_mode: str = "style",
     ) -> str:
         """
         Estimate API token cost before generating.
 
         quick=True (default in MCP): file-size based estimate, no indexing or API call.
         quick=False: full indexing + RAG retrieval + token-counting API for accuracy.
+        reference_mode: same as generate() — pass the value you will generate with.
         """
         template_path, db_sections_meta = self._resolve_template(template)
         template_path, sections, _ = _resolve_sections(
             template, template_path, db_sections_meta, mapper=self._mapper,
+            reference_mode=reference_mode,
         )
 
         model = _mapper_model_name(self._mapper)
@@ -726,16 +741,19 @@ class DocPilot:
         content: str | list[str | Path] | list[IngestedDocument],
         template: str | Path,
         quick: bool = False,
+        reference_mode: str = "style",
     ) -> str:
         """
         Estimate API token cost for generate_from_content() — no indexing, no RAG retrieval.
 
         quick=True: byte-based heuristic, no API call.
         quick=False (default): real token-counting API call against the actual content.
+        reference_mode: same as generate() — pass the value you will generate with.
         """
         template_path, db_sections_meta = self._resolve_template(template)
         template_path, sections, _ = _resolve_sections(
             template, template_path, db_sections_meta, mapper=self._mapper,
+            reference_mode=reference_mode,
         )
         content_str = _resolve_content(content)
 
@@ -770,6 +788,7 @@ class DocPilot:
         output: str | Path,
         mappers: dict | None = None,
         collection: str | None = None,
+        reference_mode: str = "style",
     ) -> str:
         """Run mapping benchmark across multiple LLM mappers and return report."""
         from docpilot.mapping import benchmark, ClaudeMapper, OpenAIMapper
@@ -779,6 +798,7 @@ class DocPilot:
 
         template_path, template_sections, _ = _resolve_sections(
             template, template_path, db_sections_meta, mapper=self._mapper,
+            reference_mode=reference_mode,
         )
         content = self._rag_mapper.retrieve_content(template_sections)
 
@@ -799,6 +819,7 @@ class DocPilot:
         output: str | Path,
         mappers: dict | None = None,
         max_input_tokens: int | None = None,
+        reference_mode: str = "style",
     ) -> str:
         """Run mapping benchmark across multiple LLM mappers — no indexing, no RAG retrieval."""
         from docpilot.mapping import benchmark, ClaudeMapper, OpenAIMapper
@@ -806,6 +827,7 @@ class DocPilot:
         template_path, db_sections_meta = self._resolve_template(template)
         template_path, template_sections, _ = _resolve_sections(
             template, template_path, db_sections_meta, mapper=self._mapper,
+            reference_mode=reference_mode,
         )
         content_str = _resolve_content(content)
         _check_content_size(content_str, max_input_tokens)

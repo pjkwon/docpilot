@@ -160,17 +160,38 @@ def _infer_sections_from_content(content: str, mapper) -> list[str]:
     return []
 
 
-def _apply_reference_mode(template_path: Path, mapper) -> tuple[Path, list]:
+def _apply_reference_mode(template_path: Path, mapper, reference_mode: str = "style") -> tuple[Path, list]:
     """
-    Infer section structure via LLM from a placeholder-less reference document, then
-    inject {{placeholder}}s into a temp copy of it. Costs one extra LLM call (structure
-    inference) beyond the normal content-mapping call.
+    플레이스홀더 없는 참조 문서로 임시 템플릿을 만든다 (방식은 template_generator/rebuild.py 참고).
+
+    reference_mode="style"  (기본) 같은 스타일의 새 문서 — LLM이 문서 내용에서 섹션 이름을 추론하고
+                            (내용 채우기와 별도로 LLM 호출 1회 추가), 원본 서식으로 섹션마다 제목 + 자리를
+                            만든다. .hwpx/.docx가 아니면 내장 report 양식의 서식을 쓴다.
+    reference_mode="layout" 원본 배치 유지 — 원본의 섹션 제목은 두고 제목 아래 본문을 {{제목}} 자리로
+                            바꾼다. 섹션 이름을 제목에서 바로 얻으므로 LLM 호출이 추가되지 않는다.
+                            .hwpx/.docx 원본만 가능.
 
     Returns (new_template_path, sections). Raises DocPilotError if the content can't be
-    read or the LLM fails to infer any section names.
+    read, the LLM fails to infer any section names, or the layout can't be built.
     """
     from docpilot.mapping.base import TemplateSection
-    from docpilot.template_generator.generator import _build_template, _build_docx_template
+    from docpilot.template_generator.rebuild import build_layout_template, build_style_template
+
+    ref_ext = template_path.suffix.lower()
+    tpl_suffix = ref_ext if ref_ext in (".hwpx", ".docx") else ".hwpx"
+    tmp = tempfile.NamedTemporaryFile(suffix=tpl_suffix, delete=False)
+    tmp.close()
+    tmp_tpl = Path(tmp.name)
+    atexit.register(lambda p=tmp_tpl: p.unlink(missing_ok=True))
+
+    if reference_mode == "layout":
+        if ref_ext not in (".hwpx", ".docx"):
+            raise DocPilotError(
+                "reference_mode='layout'은 .hwpx·.docx 원본에서만 쓸 수 있습니다",
+                detail=f"{template_path} — 이 형식은 reference_mode='style'(기본)을 쓰세요.",
+            )
+        keys = build_layout_template(template_path, tmp_tpl)  # 실패 시 TemplateError(DocPilotError)
+        return tmp_tpl, [TemplateSection(name=k) for k in keys]
 
     ref_content = _ingest_instructions_doc(template_path)
     if not ref_content:
@@ -185,20 +206,9 @@ def _apply_reference_mode(template_path: Path, mapper) -> tuple[Path, list]:
             detail=str(template_path),
         )
 
-    ref_ext = template_path.suffix.lower()
-    tpl_suffix = ref_ext if ref_ext in (".hwpx", ".docx") else ".hwpx"
-    tmp = tempfile.NamedTemporaryFile(suffix=tpl_suffix, delete=False)
-    tmp.close()
-    tmp_tpl = Path(tmp.name)
-    atexit.register(lambda p=tmp_tpl: p.unlink(missing_ok=True))
-
-    if ref_ext == ".docx":
-        _build_docx_template(template_path, placeholder_names, tmp_tpl)
-    elif ref_ext == ".hwpx":
-        _build_template(template_path, placeholder_names, tmp_tpl)
-    else:
-        # Non-buildable format (PDF, TXT …): use built-in report as base
-        _build_template(_assemble_builtin_hwpx("report"), placeholder_names, tmp_tpl)
+    # PDF·텍스트는 서식이 없으므로 내장 report 양식의 서식을 쓴다 (report의 자리는 남지 않음)
+    base = template_path if ref_ext in (".hwpx", ".docx") else _assemble_builtin_hwpx("report")
+    build_style_template(base, placeholder_names, tmp_tpl)
 
     return tmp_tpl, [TemplateSection(name=s) for s in placeholder_names]
 
@@ -334,6 +344,7 @@ def _resolve_sections(
     template_path: Path,
     db_sections_meta: dict,
     mapper=None,
+    reference_mode: str = "style",
 ) -> tuple[Path, list, str]:
     """
     Extract + merge section metadata for a template.
@@ -341,14 +352,23 @@ def _resolve_sections(
     template:      the original name/path passed by the caller — used to locate sidecar.json,
                     since built-in templates resolve to a temp-assembled file (see _sidecar_source).
     template_path: the resolved, readable template file (from _resolve_template_path).
-    mapper:        if given, a placeholder-less reference document triggers LLM-based section
-                    inference (Reference Mode — one extra LLM call) instead of raising. If None
-                    (default; used by describe_template()/fill_template(), which stay LLM-free),
-                    raises DocPilotError instead.
+    mapper:        if given, a placeholder-less reference document is turned into a temp template
+                    (Reference Mode) instead of raising. If None (default; used by
+                    describe_template()/fill_template(), which stay LLM-free), raises DocPilotError.
+    reference_mode: "style"(기본) 또는 "layout" — Reference Mode의 템플릿 방식
+                    (_apply_reference_mode 참고). 플레이스홀더가 있는 템플릿에는 영향 없음.
 
     Returns (template_path, sections, instructions). template_path is reassigned only when
     Reference Mode ran (it then points at the generated temp template).
     """
+    from docpilot.template_generator.rebuild import REFERENCE_MODES
+
+    if reference_mode not in REFERENCE_MODES:
+        raise DocPilotError(
+            f"지원하지 않는 reference_mode: {reference_mode!r}",
+            detail=f"{' / '.join(REFERENCE_MODES)} 중 하나를 쓰세요.",
+        )
+
     sections = _extract_placeholder_sections(template_path)
     if not sections:
         if mapper is None:
@@ -360,7 +380,7 @@ def _resolve_sections(
                     "쓰세요."
                 ),
             )
-        template_path, sections = _apply_reference_mode(template_path, mapper)
+        template_path, sections = _apply_reference_mode(template_path, mapper, reference_mode)
 
     from docpilot.mapping.sidecar import load_sidecar
     sidecar = load_sidecar(_sidecar_source(template))

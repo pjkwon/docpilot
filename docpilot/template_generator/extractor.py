@@ -123,18 +123,35 @@ def own_elements(para, tag: str, hp_p: str) -> list:
     return result
 
 
-def _parse_paragraphs(
-    root,
+def read_header_maps(zf: zipfile.ZipFile) -> tuple[dict[str, dict], dict[str, str]]:
+    """zip 안의 header.xml → (charPr id → {height, bold, ...}, style id → 스타일 이름). 없으면 빈 dict."""
+    if _HEADER_PATH not in zf.namelist():
+        return {}, {}
+    from lxml import etree
+    return _parse_header(etree.fromstring(zf.read(_HEADER_PATH)))
+
+
+def first_text_run(para, hp: str):
+    """이 문단에 직접 속한 run 중 글자가 있는 첫 run (없으면 None)."""
+    hp_p, hp_run = f"{{{hp}}}p", f"{{{hp}}}run"
+    for run in own_elements(para, hp_run, hp_p):
+        if "".join(run.itertext()).strip():
+            return run
+    return None
+
+
+def paragraph_info(
+    para,
+    hp: str,
     char_shapes: dict[str, dict] | None = None,
     style_names: dict[str, str] | None = None,
-) -> list[ParagraphInfo]:
+) -> ParagraphInfo | None:
+    """문단 하나의 글자·서식 정보. 이 문단에 직접 속한 글자가 없으면 None."""
     char_shapes = char_shapes or {}
     style_names = style_names or {}
-    hp = detect_hp_ns(root)
 
     hp_p = f"{{{hp}}}p"
     hp_t = f"{{{hp}}}t"
-    hp_run = f"{{{hp}}}run"
     hp_pPr = f"{{{hp}}}pPr"
     hp_pStyle = f"{{{hp}}}pStyle"
     hp_rPr = f"{{{hp}}}rPr"
@@ -142,72 +159,77 @@ def _parse_paragraphs(
     hp_b = f"{{{hp}}}b"
     hp_ind = f"{{{hp}}}ind"
 
+    text = "".join("".join(el.itertext()) for el in own_elements(para, hp_t, hp_p)).strip()
+    if not text:
+        return None
+
+    style_id: str | None = None
+    font_size: int | None = None
+    bold = False
+    indent_level = 0
+
+    # 실제 형식: 서식은 header.xml에 있고 문단·run은 ID로 참조한다
+    style_ref = para.get("styleIDRef")
+    if style_ref is not None and style_names.get(style_ref):
+        style_id = style_names[style_ref]
+    run = first_text_run(para, hp)
+    shape = char_shapes.get(run.get("charPrIDRef", "")) if run is not None else None
+    if shape is not None:
+        if shape.get("height"):
+            try:
+                font_size = int(shape["height"])
+            except ValueError:
+                pass
+        bold = bool(shape.get("bold"))
+
+    # 예전 형식: 서식이 문단 안에 직접 있다
+    pPr = para.find(f".//{hp_pPr}")
+    if pPr is not None:
+        pStyle = pPr.find(hp_pStyle)
+        if pStyle is not None:
+            style_id = pStyle.get("val") or pStyle.get(f"{{{hp}}}val") or style_id
+
+        ind = pPr.find(hp_ind)
+        if ind is not None:
+            left = ind.get("left") or ind.get(f"{{{hp}}}left") or "0"
+            try:
+                indent_level = int(left) // 720  # 720 = one indent level in HWPX
+            except ValueError:
+                pass
+
+    rPr = para.find(f".//{hp_rPr}")
+    if rPr is not None:
+        sz = rPr.find(hp_sz)
+        if sz is not None:
+            val = sz.get("val") or sz.get(f"{{{hp}}}val")
+            if val:
+                try:
+                    font_size = int(val)
+                except ValueError:
+                    pass
+
+        b = rPr.find(hp_b)
+        if b is not None:
+            bold = b.get("val", "true").lower() != "false"
+
+    return ParagraphInfo(
+        text=text,
+        style_id=style_id,
+        font_size=font_size,
+        bold=bold,
+        indent_level=indent_level,
+    )
+
+
+def _parse_paragraphs(
+    root,
+    char_shapes: dict[str, dict] | None = None,
+    style_names: dict[str, str] | None = None,
+) -> list[ParagraphInfo]:
+    hp = detect_hp_ns(root)
     results: list[ParagraphInfo] = []
-
-    for para in root.iter(hp_p):
-        text = "".join("".join(el.itertext()) for el in own_elements(para, hp_t, hp_p)).strip()
-        if not text:
-            continue
-
-        style_id: str | None = None
-        font_size: int | None = None
-        bold = False
-        indent_level = 0
-
-        # 실제 형식: 서식은 header.xml에 있고 문단·run은 ID로 참조한다
-        style_ref = para.get("styleIDRef")
-        if style_ref is not None and style_names.get(style_ref):
-            style_id = style_names[style_ref]
-        for run in own_elements(para, hp_run, hp_p):
-            shape = char_shapes.get(run.get("charPrIDRef", ""))
-            if shape is None or not "".join(run.itertext()).strip():
-                continue
-            if shape.get("height"):
-                try:
-                    font_size = int(shape["height"])
-                except ValueError:
-                    pass
-            bold = bool(shape.get("bold"))
-            break
-
-        # 예전 형식: 서식이 문단 안에 직접 있다
-        pPr = para.find(f".//{hp_pPr}")
-        if pPr is not None:
-            pStyle = pPr.find(hp_pStyle)
-            if pStyle is not None:
-                style_id = pStyle.get("val") or pStyle.get(f"{{{hp}}}val") or style_id
-
-            ind = pPr.find(hp_ind)
-            if ind is not None:
-                left = ind.get("left") or ind.get(f"{{{hp}}}left") or "0"
-                try:
-                    indent_level = int(left) // 720  # 720 = one indent level in HWPX
-                except ValueError:
-                    pass
-
-        rPr = para.find(f".//{hp_rPr}")
-        if rPr is not None:
-            sz = rPr.find(hp_sz)
-            if sz is not None:
-                val = sz.get("val") or sz.get(f"{{{hp}}}val")
-                if val:
-                    try:
-                        font_size = int(val)
-                    except ValueError:
-                        pass
-
-            b = rPr.find(hp_b)
-            if b is not None:
-                bold = b.get("val", "true").lower() != "false"
-
-        results.append(
-            ParagraphInfo(
-                text=text,
-                style_id=style_id,
-                font_size=font_size,
-                bold=bold,
-                indent_level=indent_level,
-            )
-        )
-
+    for para in root.iter(f"{{{hp}}}p"):
+        info = paragraph_info(para, hp, char_shapes, style_names)
+        if info is not None:
+            results.append(info)
     return results
