@@ -1,5 +1,9 @@
 # smart-docgen
 
+> [!WARNING]
+> **더 이상 개발하지 않는 프로젝트입니다 (deprecated, 2026-12-04).**
+> 새 기능 추가와 버그 수정을 하지 않습니다. PyPI의 `smart-docgen` 0.3.0이 마지막 배포 버전이며, 이 저장소는 기록용으로 남겨 둡니다.
+
 데이터 폴더와 템플릿을 입력하면 LLM이 내용을 파악해 완성된 문서를 생성하는 파이썬 라이브러리입니다.
 
 ## 특징
@@ -1196,6 +1200,8 @@ pip install "smart-docgen[mcp] @ git+https://github.com/pjkwon/docpilot.git" //G
 ```
 
 ### 업데이트
+> 이 절의 새 버전 알림과 `--version`은 저장소 최신 코드에만 있고, PyPI 0.3.0에는 없습니다. 개발 중단으로 새 배포가 없어 알림이 뜰 일도 없습니다.
+
 설치한 버전은 자동으로 바뀌지 않습니다. MCP 서버는 PyPI를 하루에 한 번 확인해(패키지 이름만 보냄, 결과는 `~/.cache/smart-docgen/latest_version.json`에 캐시) 새 버전이 있으면 도구 응답 끝에 한 번 알림을 붙입니다. 확인이 실패해도 도구는 그대로 동작합니다.
 
 - 지금 버전 확인: `smart-docgen-mcp --version` (PyPI도 바로 확인)

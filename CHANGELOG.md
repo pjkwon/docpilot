@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Deprecated
+- 프로젝트 개발 중단(2026-12-04). 0.3.0이 마지막 PyPI 배포 버전이며, 아래 변경은 배포하지 않고 저장소에만 남김
+
 ### Added
 - MCP 서버 새 버전 알림 — PyPI를 하루 한 번 확인(패키지 이름만 보냄, `~/.cache/smart-docgen/latest_version.json`에 캐시)해 새 버전이 있으면 도구 응답 끝에 프로세스당 한 번 알림. `smart-docgen-mcp --version`으로 현재 버전과 새 버전 여부 확인. `DOCPILOT_NO_UPDATE_CHECK=1`이면 끔
 
