@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Added
+- MCP 서버 새 버전 알림 — PyPI를 하루 한 번 확인(패키지 이름만 보냄, `~/.cache/smart-docgen/latest_version.json`에 캐시)해 새 버전이 있으면 도구 응답 끝에 프로세스당 한 번 알림. `smart-docgen-mcp --version`으로 현재 버전과 새 버전 여부 확인. `DOCPILOT_NO_UPDATE_CHECK=1`이면 끔
+
 ### Fixed
 - **한글 변환·HWP 읽기가 사용자가 열어 둔 한글을 가로채던 문제** — `convert_to_docx()`/`convert_to_hwpx()`(MCP `convert_document`, 스킬 CLI `convert`, `generate()`의 DOCX→HWPX 변환)와 `.hwp` 인덱싱이 pyhwpx 기본값으로 이미 실행 중인 한글에 붙어, 그 창을 숨기고 열려 있던 문서를 변환 대상으로 바꿔치기하고 끝에 한글을 종료했음(저장 안 한 작업 손실 위험). 이제 항상 별도 한글 인스턴스를 씀. 직전 변환의 종료 중인 한글에 붙어 연속 변환이 멈추거나 "개체가 서버에 연결되지 않았습니다"로 실패하던 문제도 같은 원인
 - HWPX 표 셀 안의 자리를 채우면 표 전체 글자가 첫 칸으로 합쳐지고 일부 자리가 남던 버그 — 내장 `minutes`의 머리 표(일시·장소·참석자·작성자)가 이 때문에 깨졌음

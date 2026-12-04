@@ -114,6 +114,23 @@ mcp = FastMCP(
 )
 
 
+def _with_update_notice(fn):
+    """도구 응답 끝에 새 버전 알림을 (프로세스당 한 번) 붙인다. 캐시만 읽으므로 호출이 느려지지 않는다."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        result = fn(*args, **kwargs)
+        if isinstance(result, str):
+            from docpilot.update_check import take_notice
+
+            notice = take_notice()
+            if notice:
+                result = f"{result}\n\n{notice}"
+        return result
+
+    return wrapper
+
+
 _CONVERSIONS = {
     (".hwp", ".docx"): "docx",
     (".hwpx", ".docx"): "docx",
@@ -127,6 +144,7 @@ _KNOWN_UNSUPPORTED = {(".docx", ".hwpx")}
 
 
 @mcp.tool()
+@_with_update_notice
 def convert_document(source: str, output: str | None = None) -> str:
     """한컴오피스(한글) COM 자동화로 문서 포맷을 변환합니다.
 
@@ -190,6 +208,7 @@ def _default_output(template: str, ext: str = ".hwpx") -> str:
 
 
 @mcp.tool()
+@_with_update_notice
 def describe_template(template: str) -> str:
     """템플릿의 채움 구조를 확인합니다. LLM/RAG 호출이 없어 즉시 반환됩니다.
 
@@ -234,6 +253,7 @@ def describe_template(template: str) -> str:
 
 
 @mcp.tool()
+@_with_update_notice
 def retrieve_context(
     data_folder: str,
     template: str,
@@ -297,6 +317,7 @@ def retrieve_context(
 
 
 @mcp.tool()
+@_with_update_notice
 def fill_template(
     template: str,
     sections: dict[str, str | list[str]],
@@ -313,7 +334,7 @@ def fill_template(
         sections: {"섹션명": "내용", ...} — 목록 섹션은 list[str] 또는 개행(\\n)으로 구분한 문자열
         output: 출력 파일 경로 — 확장자가 출력 형식을 결정합니다 (.hwpx / .pdf / .docx).
                 미지정 시 사용자의 '문서' 폴더(OneDrive 등으로 옮겨져 있으면 그 위치)에
-                docpilot_YYYYMMDD_HHMMSS.hwpx 로 저장됩니다.
+                docpilot_YYYYMMDD_HHMMSS.hwpx 로 저장됩니다 (템플릿이 .docx/.pdf면 그 확장자).
     """
     from docpilot import fill_template as _fill_template
     from docpilot.exceptions import DocPilotError
@@ -330,6 +351,7 @@ def fill_template(
 
 
 @mcp.tool()
+@_with_update_notice
 def generate_template(
     samples: list[str],
     output: str,
@@ -354,6 +376,18 @@ def generate_template(
 
 
 def main() -> None:
+    import sys
+
+    from docpilot.update_check import installed_version, refresh_cache, start_background_check, update_message
+
+    if "--version" in sys.argv[1:]:
+        # 지금 설치된 버전과, PyPI에 새 버전이 있는지 (네트워크 확인 포함) 출력하고 끝낸다.
+        print(f"smart-docgen {installed_version()}")
+        refresh_cache(force=True)
+        print(update_message() or "최신 버전입니다 (또는 PyPI를 확인하지 못했습니다).")
+        return
+
+    start_background_check()
     mcp.run()
 
 

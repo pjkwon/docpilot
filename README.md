@@ -1195,6 +1195,13 @@ pip install "smart-docgen[mcp]" //PyPI 기준
 pip install "smart-docgen[mcp] @ git+https://github.com/pjkwon/docpilot.git" //GitHub 레포 참조 설치 기준 
 ```
 
+### 업데이트
+설치한 버전은 자동으로 바뀌지 않습니다. MCP 서버는 PyPI를 하루에 한 번 확인해(패키지 이름만 보냄, 결과는 `~/.cache/smart-docgen/latest_version.json`에 캐시) 새 버전이 있으면 도구 응답 끝에 한 번 알림을 붙입니다. 확인이 실패해도 도구는 그대로 동작합니다.
+
+- 지금 버전 확인: `smart-docgen-mcp --version` (PyPI도 바로 확인)
+- 업데이트: `pip install -U "smart-docgen[mcp]"` 실행 후 Claude Desktop을 다시 시작
+- 알림 끄기(사내망 등): 환경변수 `DOCPILOT_NO_UPDATE_CHECK=1`
+
 ### Claude Desktop 연결
 `ANTHROPIC_API_KEY`는 [console.anthropic.com](https://console.anthropic.com)에서 발급받습니다.
 
@@ -1228,7 +1235,7 @@ pip install "smart-docgen[mcp] @ git+https://github.com/pjkwon/docpilot.git" //G
 |------|------|
 | `describe_template` | 템플릿의 채움 구조 확인 — 정확한 섹션 키, 섹션별 규칙/설명, `fill_template`에 그대로 넘길 예시 dict 반환. LLM/RAG 호출 없이 즉시 반환 |
 | `retrieve_context` | (선택) 데이터 폴더를 인덱싱하고 템플릿 섹션과 관련된 청크만 형태소+벡터 하이브리드 검색으로 골라 반환. 데이터가 커서 에이전트가 직접 다 읽기 부담스러울 때 사용. LLM 호출·API 키 불필요 |
-| `fill_template` | 작성된 섹션 내용을 템플릿에 채워 문서 생성 (.hwpx/.docx/.pdf). LLM/RAG 호출 없이 순수 기계적으로 조립 (output 미지정 시 사용자의 '문서' 폴더 — OneDrive 등으로 옮겨져 있으면 그 위치 — 의 `docpilot_YYYYMMDD_HHMMSS.hwpx`) |
+| `fill_template` | 작성된 섹션 내용을 템플릿에 채워 문서 생성 (.hwpx/.docx/.pdf). LLM/RAG 호출 없이 순수 기계적으로 조립 (output 미지정 시 사용자의 '문서' 폴더 — OneDrive 등으로 옮겨져 있으면 그 위치 — 의 `docpilot_YYYYMMDD_HHMMSS.hwpx`, 템플릿이 `.docx`/`.pdf`면 그 확장자) |
 | `generate_template` | 샘플 HWPX → 재사용 가능한 템플릿 생성 |
 | `convert_document` | 한컴오피스 COM 자동화로 문서 포맷 변환. hwp/hwpx→docx, hwp→hwpx 지원 (Windows + 한컴오피스 설치 환경 전용). docx→hwpx는 미지원 — 아래 [알려진 이슈](#알려진-이슈) 참고 |
 
@@ -1282,6 +1289,7 @@ C:\Users\me\Documents\보고서.hwpx 파일 docx로 변환해줘.
 | `DOCPILOT_MODEL` | 제공자 기본 | 특정 모델 지정 (예: `claude-opus-4-8`) |
 | `DOCPILOT_DATABASE_URL` | `~/docpilot.db` | DB 연결 문자열 (절대 경로 권장) |
 | `DOCPILOT_EMBED` | (자동) | 임베딩 모델 선택. 미설정 시 `multilingual-e5-base` 자동 사용 |
+| `DOCPILOT_NO_UPDATE_CHECK` | — | `1`이면 PyPI 새 버전 확인과 업데이트 알림을 끔 (사내망 등) |
 
 **`DOCPILOT_EMBED` 값 형식:**
 

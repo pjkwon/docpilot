@@ -258,3 +258,10 @@ def pilot_llm(tmp_path: Path):
     return DocPilot(
         database_url=f"sqlite:///{tmp_path / 'test.db'}",
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_update_check(monkeypatch):
+    """PC의 실제 버전 캐시·PyPI 확인이 테스트 결과(도구 응답 문자열)에 섞이지 않게 한다.
+    update_check 자체를 시험하는 tests/test_update_check.py는 이 값을 직접 지우고 쓴다."""
+    monkeypatch.setenv("DOCPILOT_NO_UPDATE_CHECK", "1")
